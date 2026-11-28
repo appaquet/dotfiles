@@ -10,13 +10,16 @@
       content = ''
         # Show Me
 
-        Create and serve a visual HTML artifact, or manage a show-me server without creating an artifact. Run the server lifecycle through this harness's background-process mechanism.
+        Create and serve a visual HTML artifact, or manage a show-me server without creating an artifact.
 
         ## Boundaries
 
         * Act only on explicit visual intent, direct skill invocation, or an explicit show-me server request.
         * Do not include unrequested secrets or sensitive repository content.
-        * Run `show-me-serve` as a background process through this harness's background-process tools. Never use shell `&` or another unmanaged process.
+        * Run `show-me-serve` in a herdr-core terminal through `hc`, never as a harness background job, shell `&`, or another unmanaged process. Load ${
+          scope.skills."herdr-core".reference
+        } before using `hc`.
+        * If `hc` is missing, its core is unreachable, or the user declines it, do not start the server another way: report the blocker and leave the artifact unserved.
         * `show-me-serve` serves the root on all interfaces with no authentication. It opens an anonymous cloudflared quick tunnel only when `--public` is passed, and that tunnel's random `trycloudflare.com` hostname is then the only access control.
         * Do not open a browser.
 
@@ -78,21 +81,21 @@
 
         ### Reuse a live server
 
-        * Remember the canonical root, background job ID, whether it was started with `--public`, and the URLs it printed, for servers started in the current session.
-        * For the same root, check the background job status through the harness's mechanism. Reuse only a job that is still running and whose loopback URL passes a bounded readiness probe.
-        * The mode is fixed at start. To turn public mode on, stop the running task and start a new one with `--public`; to turn it off, stop it and start a new one without the flag. Either switch restarts the command, so the port and both URLs change.
-        * If the task is absent, ended, or uncertain after context loss, start a new managed server. Do not scan for or attach to unmanaged processes.
+        * The server is the live herdr-core terminal running `show-me-serve` for that root, so find it through herdr-core terminal state rather than a remembered job handle. That state carries the URL the server serves, so a later session recovers the URL without scrolling the screen.
+        * Reuse it only while that URL answers a bounded probe; otherwise start a new one rather than adopting a server started outside `hc` or taking over a terminal you did not start.
+        * Remember the canonical root, the terminal, whether it was started with `--public`, and the URLs it printed, for servers started in the current session.
+        * The mode is fixed at start: changing public mode needs a new server, so the port and both URLs change.
 
         ### Start a server
 
-        * Start a background job with `cwd` set to the canonical root, a clear label, a 24-hour timeout when the harness supports one, and the command `show-me-serve`, or `show-me-serve --public` when the user asked for a public link.
+        * Start `show-me-serve` as a herdr-core terminal based at the canonical root, with `--public` when the user asked for a public link. Keep one server per root.
+        * Keep that terminal in your own space, since ${
+          scope.skills."herdr-app".reference
+        } says how a terminal joins one: Herdr then shows a link to the server and the person can watch the shell, while a hidden terminal gives neither.
+        * Keep that terminal running after this session only when the user asks for that; otherwise let it end with the session. Stop and remove it through `hc` when the user asks, or when switching public mode.
         * The command picks a free port and serves the root. Do not select a port or start a server yourself.
-        * Read the URL sentences from the background job log. A private server prints the internal URL; a public one prints the public URL a few seconds later, so read the log again if it has not appeared.
-
-        ### Verify readiness
-
-        * The command prints the internal URL only after the server accepts connections, so a printed internal URL is readiness evidence. It prints the public URL as soon as cloudflared reports it, which may take a moment to become reachable.
-        * If no URL appears, or the command exits, inspect the job status and logs through the harness's mechanism and report the actionable failure.
+        * The internal URL appears only once the port accepts connections, so a fresh start needs no probe: read the terminal once for the URL, or for the failure output to report when none appears.
+        * The public tunnel URL appears a few seconds later and is reported as printed, not verified: read the terminal again before concluding failure.
 
         ## Validate the served artifact
 
@@ -105,7 +108,7 @@
         * Always report the internal `http://<host>.n3x.net:<port>/` URL, which works from the user's own devices.
         * Report the public `https://<random>.trycloudflare.com/` URL only when the server was started with `--public`. It changes on every start and is not reachable from devices whose DNS blocks `trycloudflare.com`.
         * A server-only request returns the root URL. An artifact request percent-encodes the artifact path relative to the serving root and appends it.
-        * Report the background job ID and that stopping the job through the same mechanism stops the server. Do not report a localhost URL or open the browser.
+        * Report the terminal so the person can watch the server, and that stopping that terminal stops the server. Never report a localhost URL.
       '';
     };
     files = {

@@ -6,6 +6,7 @@
     # The upstream skill carries its own frontmatter; it is split off so nixantic can regenerate it, which
     # lets the body take an extra pointer to the herdr-app skill that holds AP's setup notes.
     sources.harnesses.skills."herdr-core".main =
+      { scope }:
       let
         upstream = builtins.readFile "${inputs'.llm-agents.packages.herdr-core.src}/skills/herdr-core/SKILL.md";
         parts = builtins.match "---\nname: [^\n]*\ndescription: ([^\n]*)\n---\n((.|\n)*)" upstream;
@@ -14,7 +15,10 @@
         description = builtins.fromJSON (builtins.elemAt parts 0);
         content =
           builtins.elemAt parts 1
-          + "\nFor mods, layouts and themes in AP's setup, use the installed `herdr-app` skill (it carries AP's setup notes) rather than `herdr-app --skill`.\n";
+          + "\nFor mods, layouts and themes in AP's setup, use the installed `herdr-app` skill (it carries AP's setup notes) rather than `herdr-app --skill`.\n"
+          + "\nServers and other long-lived processes belong in hc terminals, not in a harness background job, so the person can watch them and a later session can find them; ${
+            scope.skills."show-me".reference
+          } relies on this for `show-me-serve`.\n";
       };
 
     # The herdr-app source ships its skill without frontmatter, so the body is wrapped here.
