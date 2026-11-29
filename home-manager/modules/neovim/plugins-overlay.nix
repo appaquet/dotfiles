@@ -3,12 +3,12 @@ final: prev: {
     # https://github.com/zbirenbaum/copilot.lua
     copilot-lua = prev.vimUtils.buildVimPlugin {
       pname = "copilot.lua";
-      version = "d1570ddc00fc";
+      version = "59403aefb11f";
       src = prev.fetchFromGitHub {
         owner = "zbirenbaum";
         repo = "copilot.lua";
-        rev = "d1570ddc00fc4fc4caf7422803805ee22cca14ff";
-        sha256 = "sha256-yw3KrsbRPtdoaCZ6SUEjaKR5uo3f8gvDv22lqNmPCSs=";
+        rev = "59403aefb11f2522217ac3926c9f262a2cf789d8";
+        sha256 = "sha256-nHoURCjFVs2Y7uWJaXvuXzCOw9hxYuH1E0lR3zwbo+Q=";
       };
       meta.homepage = "https://github.com/zbirenbaum/copilot.lua/";
       meta.hydraPlatforms = [ ];
@@ -29,15 +29,15 @@ final: prev: {
       meta.hydraPlatforms = [ ];
     };
 
-    # https://github.com/balaenis/pi-x-ide/tree/83c2e6978035363c87a0ebf11144167fcc13a134/ide-plugins/nvim
+    # https://github.com/balaenis/pi-x-ide/tree/e7d4a6958b30ff353c4856bb77855f0f3da3bd22/ide-plugins/nvim
     pi-x-ide-nvim = prev.vimUtils.buildVimPlugin {
       pname = "pi-x-ide-nvim";
-      version = "83c2e6978035";
+      version = "e7d4a6958b30";
       src = prev.fetchFromGitHub {
         owner = "balaenis";
         repo = "pi-x-ide";
-        rev = "83c2e6978035363c87a0ebf11144167fcc13a134";
-        sha256 = "sha256-DuU2vFYnim+czky43z6XlgSPbFCiEuZ00hRUon/mrh4=";
+        rev = "e7d4a6958b30ff353c4856bb77855f0f3da3bd22";
+        sha256 = "sha256-UjU225rekTdUTUaV5jxdopvYXQ23Kk6/KQK1shg3uQQ=";
       };
       sourceRoot = "source/ide-plugins/nvim";
       postPatch = ''
