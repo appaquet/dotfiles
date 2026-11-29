@@ -14,6 +14,7 @@ import { groupFolders, folderOfSpace } from "./folders.js";
 import { repoName, spaceAvatar } from "./names.js";
 import { readMachineOrder, resolveMachineOrder, moveMachine, trackMachinePress, releaseMachinePress } from "./machine-order.js";
 import { visibleNavOrder, step } from "./nav.js";
+import { spaceTerminals, spaceUrl, spaceShowMe, showMeTip } from "./show-me.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -493,6 +494,8 @@ export default class Spaces extends View {
   // The rows, under a header per machine once one isn't this computer. Hyphenated names group under
   // a folder header inside their machine section, collapsible with a click like machine headers.
   grouped(t, collapsed) {
+    // One model snapshot for every row: each read copies whole lists.
+    const model = live();
     const rows = this.ordered();
     const remote = [...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name)];
     const order = resolveMachineOrder(this.machineOrder, remote);
@@ -517,7 +520,7 @@ export default class Spaces extends View {
       const m = section.machine;
       const headRow = remote.length ? this.machineHeader(m, order, t, collapsed, section.items.filter((it) => it.kind === "row").length) : null;
       if (remote.length && this.folded.has(m)) return headRow ? [headRow] : [];
-      const body = this.renderItems(section.items, t, collapsed);
+      const body = this.renderItems(section.items, t, collapsed, model);
       if (!body.length) {
         if (loading(m)) return headRow ? [headRow, loadingRow(m)] : [loadingRow(m)];
         if (remote.length) {
@@ -535,7 +538,7 @@ export default class Spaces extends View {
 
   // The rows of one machine section, in draw order: folder headers (always shown, so a collapsed
   // folder can be reopened) followed by the rows that are not hidden and not inside a collapsed folder.
-  renderItems(items, t, collapsed) {
+  renderItems(items, t, collapsed, model) {
     const out = [];
     for (const it of items) {
       if (it.kind === "folder") {
@@ -544,7 +547,7 @@ export default class Spaces extends View {
       }
       if (it.row.hidden) continue;
       if (it.folder && this.foldedFolders.has(it.folder)) continue;
-      out.push(collapsed ? this.compact(it.row, t) : this.row({ ...it.row, displayName: it.displayName, folder: it.folder }, t));
+      out.push(collapsed ? this.compact(it.row, t) : this.row({ ...it.row, displayName: it.displayName, folder: it.folder }, t, model));
     }
     return out;
   }
@@ -742,11 +745,12 @@ export default class Spaces extends View {
     return div().size(7).mx(2).flex_none().rounded(4).bg(tone(t, status));
   }
 
-  row({ w, i, g, tree, kids, displayName, folder }, t) {
+  row({ w, i, g, tree, kids, displayName, folder }, t, model) {
     const on = w.active;
     const pr = (shared("space.prs") ?? {})[w.id];
-    const showMe = spaceShowMe(w.id);
-    const url = spaceUrl(w.id);
+    const terms = spaceTerminals(w.id, model);
+    const showMe = spaceShowMe(terms);
+    const url = spaceUrl(terms);
     const colors = shared("space.colors") ?? {};
     const color = colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
@@ -861,45 +865,11 @@ function summary(e) {
   return { number, title, url, state, ci: hasCi(e.pr) ? e.ci : "none", repo: e.slug, bookmark: e.bookmark };
 }
 
-// Live labelled terminals belonging to a space.
-// Remote terminals omit the `machine/` prefix in `herdr.space`, so restore it from `address`.
-function spaceTerminals(spaceId) {
-  return terminals().filter((term) => {
-    if (term.state !== "live" || !term.labels) return false;
-    const raw = term.labels["herdr.space"];
-    if (!raw) return false;
-    const slash = term.address.indexOf("/");
-    const full = slash >= 0 ? `${term.address.slice(0, slash + 1)}${raw}` : raw;
-    return full === spaceId;
-  });
-}
-
-// The space's workspace URL: the first `space.url` label, set by AP's fish hook from the
-// workspace's environment (hc/space-url.fish).
-function spaceUrl(spaceId) {
-  return spaceTerminals(spaceId).map((term) => term.labels["space.url"]).find(Boolean) ?? null;
-}
-
-// Live `show-me.<port>=<url>` labels belonging to a space, highest port first.
-function spaceShowMe(spaceId) {
-  const out = [];
-  for (const term of spaceTerminals(spaceId)) {
-    for (const [key, url] of Object.entries(term.labels)) {
-      if (key.startsWith("show-me.") && url) {
-        out.push({ address: term.address, key, port: Number(key.slice(8)) || 0, url });
-      }
-    }
-  }
-  return out.sort((a, b) => b.port - a.port);
+// The live model the show-me helpers read.
+function live() {
+  return { terminals: terminals(), panes: panes(), spaces: spaces() };
 }
 
 function clearShowMe(entries) {
   return Promise.all(entries.map(({ address, key }) => hc(["label", address, `${key}=`]).catch(() => {})));
-}
-
-function showMeTip(entries) {
-  const urls = entries.map((e) => e.url).join("\n");
-  return entries.length > 1
-    ? `Show-me (${entries.length})\n${urls}\nRight-click to clear`
-    : `Show-me · ${urls}\nRight-click to clear`;
 }

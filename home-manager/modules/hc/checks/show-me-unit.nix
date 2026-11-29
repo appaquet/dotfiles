@@ -1,0 +1,46 @@
+{ pkgs }:
+
+# Unit tests for the matcher behind the show-me icon and the workspace URL: a space's terminals are
+# its `herdr.space`-labelled ones, its tab pane terminals, and their hc helper children. Both mods
+# carry the same module (a mod cannot import from another mod's folder), so the suite runs both
+# copies and fails when they drift apart.
+
+pkgs.runCommand "show-me-unit-check"
+  {
+    nativeBuildInputs = [ pkgs.bun ];
+  }
+  ''
+    set -eu
+    mkdir -p suite/tab-bar suite/spaces-status
+    cp ${../app/ap/mods/tab-bar/show-me.js} suite/tab-bar/show-me.js
+    cp ${../app/ap/mods/tab-bar/show-me.test.js} suite/tab-bar/show-me.test.js
+    cp ${../app/ap/mods/spaces-status/show-me.js} suite/spaces-status/show-me.js
+    cp ${../app/ap/mods/spaces-status/show-me.test.js} suite/spaces-status/show-me.test.js
+    cd suite
+
+    for f in show-me.js show-me.test.js; do
+      if ! cmp "tab-bar/$f" "spaces-status/$f"; then
+        echo "The two copies of $f differ; keep them byte-identical" >&2
+        exit 1
+      fi
+    done
+
+    if ! HOME=$TMPDIR bun test >unit.out 2>&1; then
+      cat unit.out >&2
+      exit 1
+    fi
+
+    if ! grep -E "^[[:space:]]+[1-9][0-9]* pass$" unit.out >/dev/null; then
+      echo "The suite reported no passing tests" >&2
+      cat unit.out >&2
+      exit 1
+    fi
+
+    if ! grep -E "^[[:space:]]+0 fail$" unit.out >/dev/null; then
+      echo "The suite reported failures" >&2
+      cat unit.out >&2
+      exit 1
+    fi
+
+    touch "$out"
+  ''

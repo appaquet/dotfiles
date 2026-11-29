@@ -6,6 +6,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, terminals, run, openOverlay, theme, window, shared, layout, settings, exec, hc } from "herdr";
+import { spaceTerminals, spaceUrl, spaceShowMe, showMeTip } from "./show-me.js";
 
 // A PR's icon and tooltip, as the sidebar draws them (spaces-status/prs.js `prLook`, `prTip`; a mod can't import
 // from another mod's folder): the file per state, open and draft PRs colored by CI.
@@ -118,7 +119,9 @@ export default class Tabs extends View {
         .child(svg(`mods/spaces-status/${PR_ICONS[pr.state] ?? PR_ICONS.open}`).size(14).text_color(prColor(t, pr)))
         .child(`#${pr.number}`);
     };
-    const url = space ? spaceUrl(space.id) : null;
+    const terms = space ? spaceTerminals(space.id, live()) : [];
+    const url = spaceUrl(terms);
+    const showMe = spaceShowMe(terms);
     const urlButton = () => {
       return h_flex().id("space-url").h(26).px(8).gap(5).flex_none().items_center().rounded(6)
         .text_size(12).bg(t.chrome).text_color(t.muted)
@@ -127,7 +130,6 @@ export default class Tabs extends View {
         .child(svg("mods/spaces-status/globe.svg").size(14).text_color(t.accent))
         .child("Open");
     };
-    const showMe = space ? spaceShowMe(space.id) : [];
     const showMeButton = () => {
       return h_flex().id("show-me").h(26).px(8).gap(5).flex_none().items_center().rounded(6)
         .text_size(12).bg(t.chrome).text_color(t.muted)
@@ -167,45 +169,11 @@ function prTip(pr) {
   return [`#${pr.number}`, pr.title, ci, pr.repo, pr.bookmark].filter(Boolean).join(" · ");
 }
 
-// Live labelled terminals belonging to a space.
-// Remote terminals omit the `machine/` prefix in `herdr.space`, so restore it from `address`.
-function spaceTerminals(spaceId) {
-  return terminals().filter((term) => {
-    if (term.state !== "live" || !term.labels) return false;
-    const raw = term.labels["herdr.space"];
-    if (!raw) return false;
-    const slash = term.address.indexOf("/");
-    const full = slash >= 0 ? `${term.address.slice(0, slash + 1)}${raw}` : raw;
-    return full === spaceId;
-  });
-}
-
-// The space's workspace URL: the first `space.url` label, set by AP's fish hook from the
-// workspace's environment (hc/space-url.fish).
-function spaceUrl(spaceId) {
-  return spaceTerminals(spaceId).map((term) => term.labels["space.url"]).find(Boolean) ?? null;
-}
-
-// Live `show-me.<port>=<url>` labels belonging to a space, highest port first.
-function spaceShowMe(spaceId) {
-  const out = [];
-  for (const term of spaceTerminals(spaceId)) {
-    for (const [key, url] of Object.entries(term.labels)) {
-      if (key.startsWith("show-me.") && url) {
-        out.push({ address: term.address, key, port: Number(key.slice(8)) || 0, url });
-      }
-    }
-  }
-  return out.sort((a, b) => b.port - a.port);
+// The live model the show-me helpers read.
+function live() {
+  return { terminals: terminals(), panes: panes(), spaces: spaces() };
 }
 
 function clearShowMe(entries) {
   return Promise.all(entries.map(({ address, key }) => hc(["label", address, `${key}=`]).catch(() => {})));
-}
-
-function showMeTip(entries) {
-  const urls = entries.map((e) => e.url).join("\n");
-  return entries.length > 1
-    ? `Show-me (${entries.length})\n${urls}\nRight-click to clear`
-    : `Show-me · ${urls}\nRight-click to clear`;
 }
