@@ -18,78 +18,42 @@ if [[ -x ~/.nix-profile/bin/nom ]]; then
   NIX_BUILDER="nom"
 fi
 
-# Host configuration functions
-host_config_deskapp() {
-  HOME_CONFIG="appaquet@deskapp"
-  OS_TYPE="nixos"
-}
+HOSTS=(
+  deskapp:nixos
+  servapp:nixos
+  utm:nixos
+  piapp:nixos
+  piprint:nixos
+  piups:nixos
+  vps:nixos
+  mbpapp:darwin
+  exapp:darwin
+  sparkbud1:linux
+  sparkbud2:linux
+)
 
-host_config_servapp() {
-  HOME_CONFIG="appaquet@servapp"
-  OS_TYPE="nixos"
-}
+ALL_HOSTS=()
+for entry in "${HOSTS[@]}"; do
+  [[ "${entry#*:}" != "linux" ]] && ALL_HOSTS+=("${entry%%:*}")
+done
 
-host_config_utm() {
-  HOME_CONFIG="appaquet@utm"
-  OS_TYPE="nixos"
-}
-
-host_config_piapp() {
-  HOME_CONFIG="appaquet@piapp"
-  OS_TYPE="nixos"
-}
-
-host_config_piprint() {
-  HOME_CONFIG="appaquet@piprint"
-  OS_TYPE="nixos"
-}
-
-host_config_piups() {
-  HOME_CONFIG="appaquet@piups"
-  OS_TYPE="nixos"
-}
-
-host_config_vps() {
-  HOME_CONFIG="appaquet@vps"
-  OS_TYPE="nixos"
-}
-
-host_config_mbpapp() {
-  HOME_CONFIG="appaquet@mbpapp"
-  OS_TYPE="darwin"
-}
-
-host_config_exapp() {
-  HOME_CONFIG="appaquet@exapp"
-  OS_TYPE="darwin"
-}
-
-host_config_sparkbud1() {
-  HOME_CONFIG="appaquet@sparkbud1"
-  OS_TYPE="linux"
-}
-
-host_config_sparkbud2() {
-  HOME_CONFIG="appaquet@sparkbud2"
-  OS_TYPE="linux"
-}
-
-ALL_HOSTS=(deskapp servapp utm piapp piprint piups vps mbpapp exapp)
-
-# Core helper functions
 resolve_host() {
-  local host="$1"
+  local host="$1" entry
 
   HOME_CONFIG=""
   OS_TYPE=""
 
-  if declare -f "host_config_${host}" >/dev/null; then
-    "host_config_${host}"
-    : "${SSH_HOST:=${host}.n3x.net}"
-  else
-    echo "Unknown host: ${host}" >&2
-    exit 1
-  fi
+  for entry in "${HOSTS[@]}"; do
+    if [[ "${entry%%:*}" == "$host" ]]; then
+      HOME_CONFIG="appaquet@${host}"
+      OS_TYPE="${entry#*:}"
+      : "${SSH_HOST:=${host}.n3x.net}"
+      return
+    fi
+  done
+
+  echo "Unknown host: ${host}" >&2
+  exit 1
 }
 
 is_remote() {
