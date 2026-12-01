@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+#
+# Runs a command forever, restarting it 5 to 10 seconds after it exits (e.g. `keepup ssh host`).
+#
+# On macOS, it waits while the screen is locked before each start: 1Password's SSH agent needs Touch ID,
+# which can't be answered on a locked screen.
+
+if [[ $# -eq 0 ]]; then
+  echo "Usage: $0 <command> [args...]"
+  exit 1
+fi
+
+macos_is_locked() {
+  local value
+
+  value="$(
+    ioreg -n Root -d1 |
+      awk '/"IOConsoleLocked"/ { print $NF; exit }'
+  )"
+
+  [[ "$value" == "Yes" ]]
+}
+
+wait_for_macos_unlock() {
+  if [[ "$(uname)" != "Darwin" ]] || ! macos_is_locked; then
+    return
+  fi
+
+  echo "macOS locked, waiting for unlock..."
+  while macos_is_locked; do
+    sleep 1
+  done
+
+  echo "macOS unlocked, waiting 5 seconds to reconnect..."
+  sleep 5
+}
+
+# No `set -e` on purpose: a non-zero exit (dropped connection) must not kill the loop
+while true; do
+  wait_for_macos_unlock
+
+  "$@"
+
+  delay=$((RANDOM % 6 + 5)) # between 5 and 10 seconds, prevents a stampede
+  echo "Exited... Reconnecting in ${delay} seconds (ctrl-c to cancel)"
+
+  # `read` lets a key press skip the wait, but returns at once without a terminal: sleep instead
+  if [[ -t 0 ]]; then
+    read -r -t "$delay"
+  else
+    sleep "$delay"
+  fi
+done

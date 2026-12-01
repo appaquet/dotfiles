@@ -15,6 +15,7 @@ import { repoName, spaceAvatar } from "./names.js";
 import { readMachineOrder, resolveMachineOrder, moveMachine, trackMachinePress, releaseMachinePress } from "./machine-order.js";
 import { visibleNavOrder, step } from "./nav.js";
 import { spaceTerminals, spaceUrl, spaceShowMe, showMeTip } from "./show-me.js";
+import { FORWARDS_KEY, parseSpec, planForwards, forwardCommand, forwardTip } from "./forwards.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -46,6 +47,8 @@ const HOUR = 3600000;
 // Without a working gh, how long until asking again whether there is one.
 const GH_RECHECK = 30 * 60000;
 const GH_LOG = () => `${appHome()}/data/${SELF}/github.log`;
+// Prints each local port given as an argument that accepts a connection (forward icons).
+const PROBE = 'for p; do nc -z -w 1 127.0.0.1 "$p" 2>/dev/null && echo "$p"; done';
 
 // What a stored color name looks like on an avatar (the same in every mod
 // that draws space avatars): one strong color per hue, light and dark alike.
@@ -99,8 +102,13 @@ export default class Spaces extends View {
     this.lastActive = spaces().find((s) => s.active)?.id ?? null;
     this.navOrder = []; // ids of the rows the sidebar draws, in draw order
     this.parents = {}; // worktree space id -> main space id
+    this.forwarding = false; // a forwards pass is running
+    this.probing = false; // a forward port probe is running
+    this.upPorts = new Set(); // local forward ports that accepted a connection at the last probe
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => this.refreshMachines(cx));
+    cx.timer.every(3000, (cx) => this.syncForwards(cx));
+    cx.timer.every(5000, (cx) => this.probeForwards(cx));
     // `git status` walks the whole tree, on another machine a process there:
     // only when its answer could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
@@ -433,9 +441,60 @@ export default class Spaces extends View {
     } catch {}
   }
 
+  // The space's right-click menu: AP's copy of Herdr's, with "Forward ports…" (space-menu mod).
   menu(w) {
     // A popup is as tall as its items; height is only the most.
-    openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } });
+    openOverlay({ mod: "space-menu", kind: "popup", width: 200, height: 300, props: { tab: "space", target: { id: w.id } } });
+  }
+
+  // Brings the hidden forward terminals in line with the saved port lists (see forwards.js): one
+  // pass at a time, never while checked (no window).
+  syncForwards(cx) {
+    if (this.forwarding || !window()) return;
+    const plan = planForwards({ saved: shared(FORWARDS_KEY), spaces: spaces(), layouts: machines(), machines: this.machines, terminals: terminals() });
+    if (!plan.start.length && !plan.kill.length && !plan.forget.length) return;
+
+    this.forwarding = true;
+    cx.spawn(async () => {
+      try {
+        for (const address of plan.kill) await forwardHc(["kill", "--json", address]);
+        for (const start of plan.start) await forwardHc(forwardCommand(home(), start));
+
+        if (plan.forget.length) {
+          const saved = { ...(shared(FORWARDS_KEY) ?? {}) };
+          for (const space of plan.forget) delete saved[space];
+          setShared(FORWARDS_KEY, saved);
+        }
+      } finally {
+        this.forwarding = false;
+      }
+    });
+  }
+
+  // Which saved local ports accept a connection, for the forward icons: one `nc` loop per look.
+  probeForwards(cx) {
+    const ports = Object.values(shared(FORWARDS_KEY) ?? {}).flatMap((spec) => parseSpec(spec).forwards?.map((f) => String(f.local)) ?? []);
+    if (this.probing || !ports.length || !window()) return;
+
+    this.probing = true;
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("sh", ["-c", PROBE, "sh", ...ports], { timeout: 10000 });
+        const up = new Set(r.stdout.split("\n").filter(Boolean).map(Number));
+        if (up.size !== this.upPorts.size || [...up].some((p) => !this.upPorts.has(p))) {
+          this.upPorts = up;
+          cx.notify();
+        }
+      } catch {
+      } finally {
+        this.probing = false;
+      }
+    });
+  }
+
+  // Edit a remote space's forwarded ports (the port-forward mod's dialog).
+  editForwards(w) {
+    openOverlay({ mod: "port-forward", kind: "dialog", modal: true, width: 380, height: 190, props: { space: w.id } });
   }
 
   // Spaces in order, each worktree space moved under its main checkout's.
@@ -737,6 +796,26 @@ export default class Spaces extends View {
       .child(svg("mods/workspace-chrome/monitor.svg").size(12).text_color(t.accent));
   }
 
+  // The space's forwarded ports: green while every local port listens, red otherwise. A click edits them.
+  forwardIcon(w, spec, t) {
+    const target = this.machines.find((m) => m.name === w.machine)?.target ?? w.machine;
+    const up = (parseSpec(spec).forwards ?? []).every((f) => this.upPorts.has(f.local));
+    return div()
+      .id(`forward-${w.id}`)
+      .flex_none()
+      .p(2)
+      .rounded(4)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .tooltip(forwardTip(spec, this.upPorts, target))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        this.editForwards(w);
+      })
+      .child(svg(`mods/${SELF}/arrow-left-right.svg`).size(12).text_color(up ? t.ansi2 : t.ansi1));
+  }
+
   // The space's most urgent agent status, in the agents list's shapes: a spinner
   // while it works, filled for blocked and done, a hollow ring for idle.
   statusDot(status, t) {
@@ -751,6 +830,7 @@ export default class Spaces extends View {
     const terms = spaceTerminals(w.id, model);
     const showMe = spaceShowMe(terms);
     const url = spaceUrl(terms);
+    const forwards = (shared(FORWARDS_KEY) ?? {})[w.id];
     const colors = shared("space.colors") ?? {};
     const color = colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
@@ -804,6 +884,7 @@ export default class Spaces extends View {
           .child(div().flex_1())
           .when(Boolean(url), (el) => el.child(this.urlIcon(w, url, t)))
           .when(showMe.length > 0, (el) => el.child(this.showMeIcon(w, showMe, t)))
+          .when(Boolean(forwards), (el) => el.child(this.forwardIcon(w, forwards, t)))
           .when(Boolean(pr), (el) => el.child(this.prIcon(w, pr, t)))
           .when(Boolean(w.status), (el) => el.child(this.statusDot(w.status, t)))
           .when(kids > 0, (el) => el.child(this.foldChevron(w, g, t))),
@@ -872,4 +953,14 @@ function live() {
 
 function clearShowMe(entries) {
   return Promise.all(entries.map(({ address, key }) => hc(["label", address, `${key}=`]).catch(() => {})));
+}
+
+// One hc call of a forwards pass. A failure is only logged: the next pass tries again.
+async function forwardHc(args) {
+  try {
+    const r = await hc(args);
+    if (r.code !== 0) console.log(`${SELF}: hc ${args[0]} failed: ${(r.stderr || r.stdout).trim()}`);
+  } catch (e) {
+    console.log(`${SELF}: hc ${args[0]} failed: ${e}`);
+  }
 }
