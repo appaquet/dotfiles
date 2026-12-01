@@ -6,7 +6,7 @@
 
 import { mountDiagrams } from "/_show-me/diagrams.js";
 import { mountFeedback } from "/_show-me/feedback.js";
-import { loadDocWidth, saveDocWidth, clampDocWidth } from "/_show-me/docs-width.js";
+import { clampPanelWidth, loadPanelWidth, savePanelWidth } from "/_show-me/docs-width.js";
 import { folderAncestors, loadOpenFolders, saveOpenFolders } from "/_show-me/docs-tree.js";
 
 const MARKDOWN_EXTENSIONS = [".md", ".markdown"];
@@ -21,10 +21,19 @@ const els = {
   outlineList: document.querySelector(".smd-outline-list"),
   outlineToggle: document.querySelector(".smd-outlinetoggle"),
   title: document.querySelector(".smd-title"),
+  layout: document.querySelector(".smd-layout"),
   main: document.querySelector(".smd-main"),
   path: document.querySelector(".smd-path"),
   state: document.querySelector(".smd-state"),
   doc: document.querySelector(".smd-doc"),
+};
+
+// Drag-resizable panels: the element carrying each width variable, and whether
+// dragging right widens the panel (strip on its right edge) or narrows it.
+const RESIZABLE_PANELS = {
+  doc: { element: els.main, cssVar: "--smd-doc-width", direction: 1 },
+  tree: { element: els.layout, cssVar: "--smd-tree-width", direction: 1 },
+  outline: { element: els.main, cssVar: "--smd-outline-width", direction: -1 },
 };
 
 const reader = {
@@ -88,7 +97,7 @@ async function start() {
   window.addEventListener("beforeunload", warnAboutUnsavedComments);
   window.addEventListener("hashchange", () => scrollToFragment(location.hash));
   document.addEventListener("click", interceptDocumentLink);
-  initWidthResize();
+  initPanelResize();
   await showDocument(location.pathname + location.search + location.hash, { push: false });
 }
 
@@ -237,42 +246,48 @@ function appendWidthHandle() {
   els.doc.querySelector(".smd-width-handle")?.remove();
   const handle = document.createElement("div");
   handle.className = "smd-width-handle";
+  handle.dataset.panel = "doc";
   handle.setAttribute("aria-hidden", "true");
   els.doc.append(handle);
 }
 
-/** Mouse-drag extender for the reading column: dragging the right edge of the
- * article changes --smd-doc-width on .smd-main live and persists the result. */
-function initWidthResize() {
-  if (!els.main) return;
-
-  let currentRem = loadDocWidth();
-  const applyWidth = (rem) => {
-    currentRem = rem;
-    els.main.style.setProperty("--smd-doc-width", `${rem}rem`);
+/**
+ * Mouse-drag resizing for the document column, the file tree and the outline.
+ * Dragging a panel's strip changes its width variable live and persists the
+ * result; saved widths are applied at startup.
+ */
+function initPanelResize() {
+  const widths = {};
+  const applyWidth = (panel, rem) => {
+    const { element, cssVar } = RESIZABLE_PANELS[panel];
+    widths[panel] = rem;
+    element.style.setProperty(cssVar, `${rem}rem`);
   };
-  applyWidth(currentRem);
+  for (const panel of Object.keys(RESIZABLE_PANELS)) applyWidth(panel, loadPanelWidth(panel));
 
-  els.main.addEventListener("pointerdown", (event) => {
+  document.addEventListener("pointerdown", (event) => {
     if (event.pointerType === "touch") return;
     if (event.button !== 0) return;
-    if (!event.target?.classList?.contains("smd-width-handle")) return;
+    const handle = event.target;
+    if (!handle?.classList?.contains("smd-width-handle")) return;
+    const panel = handle.dataset.panel;
+    if (!Object.hasOwn(RESIZABLE_PANELS, panel)) return;
 
     event.preventDefault();
-    const handle = event.target;
     const remPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
     const startX = event.clientX;
-    const startRem = currentRem;
+    const startRem = widths[panel];
+    const { direction } = RESIZABLE_PANELS[panel];
     handle.classList.add("smd-width-drag");
 
     // Window-level listeners keep the drag alive regardless of capture support.
     const onMove = (moveEvent) => {
-      const deltaRem = (moveEvent.clientX - startX) / remPx;
-      applyWidth(clampDocWidth(startRem + deltaRem));
+      const deltaRem = (direction * (moveEvent.clientX - startX)) / remPx;
+      applyWidth(panel, clampPanelWidth(panel, startRem + deltaRem));
     };
     const onEnd = () => {
       handle.classList.remove("smd-width-drag");
-      saveDocWidth(currentRem);
+      savePanelWidth(panel, widths[panel]);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onEnd);
       window.removeEventListener("pointercancel", onEnd);

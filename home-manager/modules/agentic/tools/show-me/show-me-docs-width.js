@@ -1,38 +1,39 @@
 /**
- * Reading-column width for the docs reader.
+ * Resizable panel widths for the docs reader.
  *
- * The reader exposes `--smd-doc-width` on the `.smd-main` container; this
- * module owns the bounds, the clamp, and localStorage persistence for the
- * mouse-drag width extender.
+ * The reader lets the document column, the file tree and the outline be
+ * resized by dragging; this module owns each panel's bounds, the clamp, and
+ * localStorage persistence. Widths are in rem.
  */
-export const DEFAULT_DOC_WIDTH_REM = 64;
-export const MIN_DOC_WIDTH_REM = 40;
-export const MAX_DOC_WIDTH_REM = 100;
+const PANEL_WIDTHS = {
+  doc: { key: "show-me:doc-width", defaultRem: 64, minRem: 40, maxRem: 100 },
+  tree: { key: "show-me:tree-width", defaultRem: 17, minRem: 12, maxRem: 32 },
+  outline: { key: "show-me:outline-width", defaultRem: 13, minRem: 10, maxRem: 28 },
+};
 
-const STORAGE_KEY = "show-me:doc-width";
-
-/** Clamps a width in rem to the allowed range, falling back to the default. */
-export function clampDocWidth(width) {
-  if (!Number.isFinite(width)) return DEFAULT_DOC_WIDTH_REM;
-  return Math.min(MAX_DOC_WIDTH_REM, Math.max(MIN_DOC_WIDTH_REM, width));
+/** Clamps a panel width to the panel's range, falling back to its default. */
+export function clampPanelWidth(panel, width) {
+  const { defaultRem, minRem, maxRem } = PANEL_WIDTHS[panel];
+  if (!Number.isFinite(width)) return defaultRem;
+  return Math.min(maxRem, Math.max(minRem, width));
 }
 
-/** Reads the persisted width, falling back to the default when unusable. */
-export function loadDocWidth(storage = globalThis.localStorage) {
+/** Reads a panel's persisted width, falling back to its default when unusable. */
+export function loadPanelWidth(panel, storage = globalThis.localStorage) {
   try {
-    const raw = storage?.getItem?.(STORAGE_KEY);
-    if (raw == null) return DEFAULT_DOC_WIDTH_REM;
-    return clampDocWidth(Number.parseFloat(raw));
+    const raw = storage?.getItem?.(PANEL_WIDTHS[panel].key);
+    if (raw == null) return PANEL_WIDTHS[panel].defaultRem;
+    return clampPanelWidth(panel, Number.parseFloat(raw));
   } catch {
-    return DEFAULT_DOC_WIDTH_REM;
+    return PANEL_WIDTHS[panel].defaultRem;
   }
 }
 
-/** Persists the width, clamping before writing. Returns success. */
-export function saveDocWidth(width, storage = globalThis.localStorage) {
+/** Persists a panel's width, clamping before writing. Returns success. */
+export function savePanelWidth(panel, width, storage = globalThis.localStorage) {
   if (typeof storage?.setItem !== "function") return false;
   try {
-    storage.setItem(STORAGE_KEY, String(clampDocWidth(width)));
+    storage.setItem(PANEL_WIDTHS[panel].key, String(clampPanelWidth(panel, width)));
     return true;
   } catch {
     return false;

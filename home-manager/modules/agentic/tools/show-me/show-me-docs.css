@@ -90,12 +90,20 @@
 }
 
 .smd-layout {
+  --smd-tree-width: 17rem;
+  position: relative;
   display: grid;
-  grid-template-columns: 17rem minmax(0, 1fr);
+  grid-template-columns: var(--smd-tree-width) minmax(0, 1fr);
   align-items: start;
 }
 
 /* document outline */
+
+/* Wraps the outline and its resize strip; it only becomes a box of its own
+   when the outline is a side column (see the wide-screen media query). */
+.smd-outline-frame {
+  display: contents;
+}
 
 .smd-outlinetoggle {
   flex: none;
@@ -155,7 +163,7 @@
 }
 
 /* Preserve the reading layout while the Comments drawer owns the right edge. */
-body:has(.smfb-drawer.smfb-open) :is(.smd-outline, .smd-outlinetoggle) {
+body:has(.smfb-drawer.smfb-open) :is(.smd-outline-frame, .smd-outlinetoggle) {
   visibility: hidden;
 }
 
@@ -178,8 +186,9 @@ body:has(.smfb-drawer.smfb-open) :is(.smd-outline, .smd-outlinetoggle) {
   list-style: none;
 }
 
+/* Children start past the parent's caret so nesting reads at a glance. */
 .smd-nav ul ul {
-  padding-left: 0.75rem;
+  padding-left: 1.4rem;
 }
 
 .smd-nav summary {
@@ -243,6 +252,7 @@ body:has(.smfb-drawer.smfb-open) :is(.smd-outline, .smd-outlinetoggle) {
 
 .smd-main {
   --smd-doc-width: 64rem;
+  --smd-outline-width: 13rem;
   padding: 1.2rem clamp(1rem, 3vw, 2.5rem) 6rem;
   min-width: 0;
 }
@@ -279,8 +289,9 @@ body:has(.smfb-drawer.smfb-open) :is(.smd-outline, .smd-outlinetoggle) {
 .smd-doc:empty {
   display: none;
 }
-/* The mouse-width extender: a slim grab strip at the article's right edge.
-   It stays invisible until the pointer is in the narrow band near the side. */
+/* The mouse-width extender: a slim grab strip on a resizable panel's edge,
+   placed at the article's right edge by default. It stays invisible until the
+   pointer is in the narrow band near the side. */
 .smd-width-handle {
   position: absolute;
   top: 0;
@@ -307,6 +318,29 @@ body:has(.smfb-drawer.smfb-open) :is(.smd-outline, .smd-outlinetoggle) {
 .smd-width-handle:hover,
 .smd-width-handle.smd-width-drag {
   opacity: 1;
+}
+
+/* The tree strip spans the whole layout height on the tree column's edge, so
+   it stays reachable however far the tree list or the page has scrolled. */
+.smd-tree-handle {
+  right: auto;
+  left: calc(var(--smd-tree-width) - 0.25rem);
+}
+
+.smd-tree-handle::after {
+  right: 0.15rem;
+}
+
+/* The outline strip sits on the outline's left edge, in the column gap. */
+.smd-outline-handle {
+  display: none;
+  right: auto;
+  left: -0.55rem;
+}
+
+.smd-outline-handle::after {
+  right: auto;
+  left: 0.3rem;
 }
 
 /* rendered markdown */
@@ -498,19 +532,27 @@ body:has(.smfb-drawer.smfb-open) :is(.smd-outline, .smd-outlinetoggle) {
 
   .smd-main:has(.smd-outline:not([hidden])) {
     display: grid;
-    grid-template-columns: minmax(0, var(--smd-doc-width)) minmax(0, 13rem);
+    grid-template-columns: minmax(0, var(--smd-doc-width)) minmax(0, var(--smd-outline-width));
     column-gap: 1.2rem;
     align-items: start;
   }
 
-  .smd-outline:not([hidden]) {
+  .smd-outline-frame:has(> .smd-outline:not([hidden])) {
     display: block;
     grid-column: 2;
     grid-row: 1;
     position: sticky;
     top: 3.5rem;
+  }
+
+  .smd-outline:not([hidden]) {
+    display: block;
     max-height: calc(100dvh - 8rem);
     margin-bottom: 0;
+  }
+
+  .smd-outline-frame:has(> .smd-outline:not([hidden])) .smd-outline-handle {
+    display: block;
   }
 
   .smd-outline-title {
