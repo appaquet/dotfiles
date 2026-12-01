@@ -4,7 +4,6 @@
   config,
   ...
 }:
-
 {
   imports =
     (with inputs.self.modules.nixos; [
@@ -14,6 +13,7 @@
       dotblip
     ])
     ++ [
+      ./cloudflare.nix
       ./gpu
       ./ha-ctrl.nix
       ./hardware-configuration.nix

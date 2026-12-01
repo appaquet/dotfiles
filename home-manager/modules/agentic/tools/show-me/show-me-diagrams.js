@@ -33,6 +33,8 @@ const THEME_VARIABLES = {
   lineColor: "#9aa8bd",
   textColor: "#e8edf4",
   edgeLabelBackground: "#0f1420",
+  rowOdd: "#0f1420",
+  rowEven: "#132c31",
   fontFamily: "system-ui, -apple-system, Segoe UI, Roboto, sans-serif",
   fontSize: "14px",
 };
