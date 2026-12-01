@@ -7,6 +7,7 @@
 import { mountDiagrams } from "/_show-me/diagrams.js";
 import { mountFeedback } from "/_show-me/feedback.js";
 import { loadDocWidth, saveDocWidth, clampDocWidth } from "/_show-me/docs-width.js";
+import { folderAncestors, loadOpenFolders, saveOpenFolders } from "/_show-me/docs-tree.js";
 
 const MARKDOWN_EXTENSIONS = [".md", ".markdown"];
 const TREE_ENDPOINT = "/_show-me/tree";
@@ -33,6 +34,7 @@ const reader = {
   token: 0,
   abort: null,
   feedback: null,
+  openFolders: new Set(),
   reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
 };
 
@@ -56,6 +58,7 @@ async function start() {
     return;
   }
   els.title.textContent = reader.root.label;
+  reader.openFolders = loadOpenFolders(reader.root.id);
   reader.feedback = mountFeedback({
     root: () => els.doc,
     artifact: reader.root.id,
@@ -64,6 +67,8 @@ async function start() {
   });
 
   els.navToggle.addEventListener("click", toggleNavigation);
+  // Folder toggles do not bubble, so the tree listens in the capture phase.
+  els.nav.addEventListener("toggle", rememberFolderToggle, { capture: true });
   els.outlineToggle.addEventListener("click", () => {
     const open = !els.outline.classList.contains("smd-outline-open");
     setOutlineOpen(open);
@@ -391,6 +396,7 @@ function renderTree() {
     node.files.push({ name: parts[parts.length - 1], path: documentPath });
   }
 
+  syncOpenFolders();
   els.nav.replaceChildren();
   if (reader.paths.length === 0) {
     const empty = document.createElement("p");
@@ -409,7 +415,8 @@ function renderTreeLevel(node, prefix) {
     const folderPath = prefix === "" ? name : `${prefix}/${name}`;
     const item = document.createElement("li");
     const details = document.createElement("details");
-    details.open = reader.currentPath === folderPath || reader.currentPath.startsWith(`${folderPath}/`);
+    details.dataset.folder = folderPath;
+    details.open = reader.openFolders.has(folderPath);
     const summary = document.createElement("summary");
     summary.textContent = `${name}/`;
     details.append(summary, renderTreeLevel(child, folderPath));
@@ -428,6 +435,25 @@ function renderTreeLevel(node, prefix) {
   }
 
   return list;
+}
+
+/** Opens the current document's folders and forgets remembered folders gone from the inventory. */
+function syncOpenFolders() {
+  const folders = new Set(reader.paths.flatMap(folderAncestors));
+  for (const folder of folderAncestors(reader.currentPath)) reader.openFolders.add(folder);
+  for (const folder of reader.openFolders) {
+    if (!folders.has(folder)) reader.openFolders.delete(folder);
+  }
+  saveOpenFolders(reader.root.id, reader.openFolders);
+}
+
+function rememberFolderToggle(event) {
+  const folder = event.target.dataset?.folder;
+  if (folder === undefined) return;
+
+  if (event.target.open) reader.openFolders.add(folder);
+  else reader.openFolders.delete(folder);
+  saveOpenFolders(reader.root.id, reader.openFolders);
 }
 
 function toggleNavigation() {
