@@ -2,13 +2,13 @@
 //
 // herdr-core reads a terminal's agent status only from the Program Status
 // Protocol (OSC 7501) the program writes to its own stdout. Pi already writes
-// that (pi-tui's reporter), but the reporter tracks only the root turn: an
-// in-process sub-agent (pi-subagents) keeps working after the root settles, and
-// an ask_user_question questionnaire never reports blocked. This extension
-// rewrites Pi's own status reports while either of those is outstanding, and
-// passes everything else through unchanged. The transport is terminal bytes,
-// and the process-global stdout wrapper should exist only where it is needed.
-
+// that (pi-tui's reporter), including the native blocked report a questionnaire
+// requests (rpiv-ask-user-question >= 2.16.0), but the reporter tracks only the
+// root turn: an in-process sub-agent (pi-subagents) keeps working after the root
+// settles. This extension rewrites Pi's own status reports while a sub-agent
+// runs, and passes everything else — including the native questionnaire blocked
+// report — through unchanged. The transport is terminal bytes, and the
+// process-global stdout wrapper should exist only where it is needed.
 const ESC = "\x1b";
 
 // A complete OSC 7501 status report: ESC ]7501; then key=value pairs joined by
@@ -39,12 +39,12 @@ export default function registerHcAgentState(pi: any): void {
   const activeSubagentIds = new Set<string>();
   let blockedCount = 0;
 
-  // The override the terminal should show on top of Pi's own report. A pending
-  // questionnaire outranks sub-agent work; otherwise a live sub-agent forces
-  // working. Nothing means "show exactly what Pi reported".
+  // The override the terminal should show on top of Pi's own report. A live
+  // sub-agent forces working. Nothing — including an open questionnaire, whose
+  // blocked report Pi writes natively — means "show exactly what Pi reported".
   function activeOverride(): StatusRecord | null {
     if (blockedCount > 0) {
-      return { state: "blocked", kind: "question" };
+      return null;
     }
     if (activeSubagentIds.size > 0) {
       return { state: "working" };
@@ -52,16 +52,12 @@ export default function registerHcAgentState(pi: any): void {
     return null;
   }
 
-  // Emit the effective record, skipping a repeat of the last bytes written so a
+  // Write the effective record, skipping a repeat of the last bytes written so a
   // held "working" does not re-report on every Pi frame. herdr-core stores the
   // latest record, so writing only on change keeps its turn counter stable.
-  function flush(): void {
-    if (!gateOpen || !piReported) {
-      return;
-    }
-    const override = activeOverride();
+  function emit(override: StatusRecord | null): void {
     const output = override
-      ? encodeStatus(override.state, { app: "pi", kind: override.kind })
+      ? encodeStatus(override.state, { app: "pi" })
       : lastPiChunk;
     if (output === null || output === lastEmitted) {
       return;
@@ -70,16 +66,30 @@ export default function registerHcAgentState(pi: any): void {
     originalWrite?.(output);
   }
 
+  // Emit the effective record after an activity transition. While a questionnaire
+  // is open, hold quietly: the native blocked report Pi is about to write must
+  // reach the terminal unmodified, so neither a stale cached record nor a
+  // working override is written from here.
+  function flush(): void {
+    if (!gateOpen || !piReported) {
+      return;
+    }
+    if (blockedCount > 0) {
+      return;
+    }
+    emit(activeOverride());
+  }
+
   // The installed stdout writer. A chunk that is exactly one status report is
-  // decoded and cached; when an override is active the override is written
-  // instead (the Pi report is cached for later restore). Every other byte and
-  // every non-report chunk (TUI frames, coalesced output) passes through.
+  // decoded and cached, then emitted through the same effective-record path.
+  // Every other byte and every non-report chunk (TUI frames, coalesced output)
+  // passes through.
   function wrapperWrite(chunk: unknown, ...rest: unknown[]): boolean {
     const text = toUtf8String(chunk);
     if (text !== undefined && isStatusReport(text)) {
       lastPiChunk = text;
       piReported = true;
-      flush();
+      emit(activeOverride());
       const callback = rest.find((arg) => typeof arg === "function");
       if (typeof callback === "function") {
         (callback as () => void)();
@@ -163,6 +173,9 @@ export default function registerHcAgentState(pi: any): void {
     if (!rootSession || !isBlockedEvent(data)) {
       return;
     }
+    // Track open questionnaires only to hold the sub-agent override while one
+    // is open. Pi's own reporter writes the blocked record natively; the
+    // extension neither writes nor rewrites it.
     if (!data.active) {
       blockedCount = Math.max(0, blockedCount - 1);
     } else {

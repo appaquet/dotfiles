@@ -173,7 +173,7 @@ test("questionnaire events before session_start do not leave a pending block", (
 
   eventHandlers.get("rpiv:ask-user:blocked")?.({ active: true });
   eventHandlers.get("rpiv:ask-user:blocked")?.({ active: false });
-  expect(recorder.written).toEqual([DONE, BLOCKED_QUESTION, DONE]);
+  expect(recorder.written).toEqual([DONE]);
 });
 
 test("with the gate open, nothing rewrites before Pi's first report", () => {
@@ -190,10 +190,10 @@ test("with the gate open, nothing rewrites before Pi's first report", () => {
   expect(recorder.written).toEqual(["\u001b[2Jframe"]);
 
   process.stdout.write(DONE);
-  expect(recorder.written).toEqual(["\u001b[2Jframe", BLOCKED_QUESTION]);
+  expect(recorder.written).toEqual(["\u001b[2Jframe", DONE]);
   eventHandlers.get("rpiv:ask-user:blocked")?.({ active: false });
   eventHandlers.get("subagents:completed")?.(subagent("a1"));
-  expect(recorder.written).toEqual(["\u001b[2Jframe", BLOCKED_QUESTION, WORKING, DONE]);
+  expect(recorder.written).toEqual(["\u001b[2Jframe", DONE, WORKING, DONE]);
 });
 
 test("a terminal that never answers the query sees no rewrite at all", () => {
@@ -242,46 +242,61 @@ test("the terminal stays working until every concurrent sub-agent ends", () => {
 
 // --- Questionnaire transitions (R3) -------------------------------------
 
-test("an open questionnaire reports blocked with kind=question, outranking working", () => {
+test("an open questionnaire suppresses the sub-agent override and Pi's blocked report passes through", () => {
+  const { eventHandlers, recorder } = openSession();
+  process.stdout.write(DONE);
+  eventHandlers.get("subagents:started")?.(subagent("a1"));
+  expect(recorder.written).toEqual([DONE, WORKING]);
+
+  // Questionnaire opens (the event fires before the dialog): nothing is written —
+  // Pi's native blocked report is about to arrive and must pass through.
+  eventHandlers.get("rpiv:ask-user:blocked")?.({ active: true });
+  expect(recorder.written).toEqual([DONE, WORKING]);
+
+  // Pi's native blocked record is written unchanged.
+  process.stdout.write(BLOCKED_QUESTION);
+  expect(recorder.written).toEqual([DONE, WORKING, BLOCKED_QUESTION]);
+
+  // Closing the questionnaire restores the sub-agent's working.
+  eventHandlers.get("rpiv:ask-user:blocked")?.({ active: false });
+  expect(recorder.written).toEqual([DONE, WORKING, BLOCKED_QUESTION, WORKING]);
+});
+
+test("concurrent questionnaires hold until the last closes", () => {
   const { eventHandlers, recorder } = openSession();
   process.stdout.write(DONE);
   eventHandlers.get("subagents:started")?.(subagent("a1"));
   expect(recorder.written).toEqual([DONE, WORKING]);
 
   eventHandlers.get("rpiv:ask-user:blocked")?.({ active: true });
+  eventHandlers.get("rpiv:ask-user:blocked")?.({ active: true });
+  process.stdout.write(BLOCKED_QUESTION);
   expect(recorder.written).toEqual([DONE, WORKING, BLOCKED_QUESTION]);
 
-  // Closing the questionnaire returns to the sub-agent's working.
+  eventHandlers.get("rpiv:ask-user:blocked")?.({ active: false });
+  expect(recorder.written).toEqual([DONE, WORKING, BLOCKED_QUESTION]);
+
   eventHandlers.get("rpiv:ask-user:blocked")?.({ active: false });
   expect(recorder.written).toEqual([DONE, WORKING, BLOCKED_QUESTION, WORKING]);
 });
 
-test("concurrent questionnaires keep blocked until the last closes", () => {
-  const { eventHandlers, recorder } = openSession();
-  process.stdout.write(DONE);
-
-  eventHandlers.get("rpiv:ask-user:blocked")?.({ active: true });
-  eventHandlers.get("rpiv:ask-user:blocked")?.({ active: true });
-  // Only the first active produced a write; the second is deduped.
-  expect(recorder.written).toEqual([DONE, BLOCKED_QUESTION]);
-
-  eventHandlers.get("rpiv:ask-user:blocked")?.({ active: false });
-  expect(recorder.written).toEqual([DONE, BLOCKED_QUESTION]);
-
-  eventHandlers.get("rpiv:ask-user:blocked")?.({ active: false });
-  expect(recorder.written).toEqual([DONE, BLOCKED_QUESTION, DONE]);
-});
-
-test("questionnaire close restores the latest Pi report and ignores extra fields", () => {
+test("questionnaire close restores Pi's cached record and ignores extra fields", () => {
   const { eventHandlers, recorder } = openSession();
   process.stdout.write(DONE);
 
   eventHandlers.get("rpiv:ask-user:blocked")?.({ active: true, toolCallId: "q1", label: "Question" });
-  process.stdout.write(ERROR);
+  expect(recorder.written).toEqual([DONE]);
+
+  process.stdout.write(BLOCKED_QUESTION);
   expect(recorder.written).toEqual([DONE, BLOCKED_QUESTION]);
 
+  // An unbalanced close with extra fields changes nothing.
   eventHandlers.get("rpiv:ask-user:blocked")?.({ active: false, toolCallId: "q2" });
-  expect(recorder.written).toEqual([DONE, BLOCKED_QUESTION, ERROR]);
+  expect(recorder.written).toEqual([DONE, BLOCKED_QUESTION]);
+
+  // A later Pi report passes through unchanged.
+  process.stdout.write(DONE);
+  expect(recorder.written).toEqual([DONE, BLOCKED_QUESTION, DONE]);
 });
 
 test("unmatched questionnaire closes do not affect the next balanced pair", () => {
@@ -292,15 +307,13 @@ test("unmatched questionnaire closes do not affect the next balanced pair", () =
   expect(recorder.written).toEqual([DONE]);
 
   eventHandlers.get("rpiv:ask-user:blocked")?.({ active: true });
-  expect(recorder.written).toEqual([DONE, BLOCKED_QUESTION]);
   eventHandlers.get("rpiv:ask-user:blocked")?.({ active: false });
-  expect(recorder.written).toEqual([DONE, BLOCKED_QUESTION, DONE]);
+  expect(recorder.written).toEqual([DONE]);
 });
 
 test("malformed questionnaire events cannot open or close a block", () => {
   const { eventHandlers, recorder } = openSession();
   process.stdout.write(DONE);
-  const expected = [DONE];
 
   for (const payload of [
     undefined, null, {}, { active: "true" }, { active: 1 }, { active: null },
@@ -308,17 +321,16 @@ test("malformed questionnaire events cannot open or close a block", () => {
     Object.create({ active: true }),
   ]) {
     eventHandlers.get("rpiv:ask-user:blocked")?.(payload);
-    expect(recorder.written).toEqual(expected);
+    expect(recorder.written).toEqual([DONE]);
 
     eventHandlers.get("rpiv:ask-user:blocked")?.({ active: true });
-    expected.push(BLOCKED_QUESTION);
-    expect(recorder.written).toEqual(expected);
+    expect(recorder.written).toEqual([DONE]);
 
     eventHandlers.get("rpiv:ask-user:blocked")?.(payload);
-    expect(recorder.written).toEqual(expected);
+    expect(recorder.written).toEqual([DONE]);
+
     eventHandlers.get("rpiv:ask-user:blocked")?.({ active: false });
-    expected.push(DONE);
-    expect(recorder.written).toEqual(expected);
+    expect(recorder.written).toEqual([DONE]);
   }
 });
 
@@ -354,16 +366,16 @@ test("session_shutdown restores the writer and clears questionnaire and sub-agen
   process.stdout.write(DONE);
   eventHandlers.get("subagents:started")?.(subagent("a1"));
   eventHandlers.get("rpiv:ask-user:blocked")?.({ active: true });
-  expect(recorder.written).toEqual([DONE, WORKING, BLOCKED_QUESTION]);
+  expect(recorder.written).toEqual([DONE, WORKING]);
 
   handlers.get("session_shutdown")?.({}, { mode: "tui" });
 
   eventHandlers.get("subagents:completed")?.(subagent("a1"));
   eventHandlers.get("rpiv:ask-user:blocked")?.({ active: true });
   process.stdout.write(DONE);
-  expect(recorder.written).toEqual([DONE, WORKING, BLOCKED_QUESTION, DONE]);
+  expect(recorder.written).toEqual([DONE, WORKING, DONE]);
 
   handlers.get("session_start")?.({}, { mode: "tui" });
   process.stdout.write(DONE);
-  expect(recorder.written).toEqual([DONE, WORKING, BLOCKED_QUESTION, DONE, DONE]);
+  expect(recorder.written).toEqual([DONE, WORKING, DONE, DONE]);
 });
