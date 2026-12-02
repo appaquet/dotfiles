@@ -29,7 +29,6 @@ let
 
       review = mkAllow [
         "architecture-reviewer"
-        "branch-diff-summarizer"
         "code-correctness-reviewer"
         "code-style-reviewer"
         "requirements-reviewer"

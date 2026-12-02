@@ -6,7 +6,6 @@
 let
   agents = [
     "architecture-reviewer"
-    "branch-diff-summarizer"
     "code-correctness-reviewer"
     "code-style-reviewer"
     "junior-dev"
@@ -237,19 +236,15 @@ let
         "${instructions.package}/claude/commands/ctx-plan.md" \
         "${instructions.package}/claude/commands/proj-load.md" \
         "${instructions.package}/claude/commands/proj-plan.md" \
-        "${instructions.package}/claude/agents/branch-diff-summarizer.md" \
         "${instructions.package}/opencode/commands/ctx-plan.md" \
         "${instructions.package}/opencode/commands/proj-load.md" \
         "${instructions.package}/opencode/commands/proj-plan.md" \
-        "${instructions.package}/opencode/agents/branch-diff-summarizer.md" \
         "${instructions.package}/opencode/skills/proj-load/SKILL.md" \
         "$pi/prompts/ctx-plan.md" \
         "$pi/prompts/proj-load.md" \
         "$pi/prompts/proj-plan.md" \
-        "$pi/agents/branch-diff-summarizer.md" \
         "$pi/skills/proj-load/SKILL.md" \
-        "$codex/skills/proj-plan/SKILL.md" \
-        "$codex/agents/branch-diff-summarizer.toml"; do
+        "$codex/skills/proj-plan/SKILL.md"; do
         grep -F '${expectedVcsContext}' "$path"
         ! grep -F '${unexpectedVcsContext}' "$path"
         ! grep -F '${wrappedVcsContext}' "$path"
