@@ -65,7 +65,7 @@ let
 
     # https://github.com/juicesharp/rpiv-mono
     {
-      package = "npm:@juicesharp/rpiv-ask-user-question@2.15.0";
+      package = "npm:@juicesharp/rpiv-ask-user-question@2.16.0";
     }
 
     # https://github.com/nicobailon/pi-web-access
