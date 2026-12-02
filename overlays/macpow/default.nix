@@ -7,17 +7,17 @@
 
 rustPlatform.buildRustPackage rec {
   pname = "macpow";
-  version = "0.1.21";
+  version = "0.1.22";
 
   # https://github.com/k06a/macpow
   src = fetchFromGitHub {
     owner = "k06a";
     repo = "macpow";
     rev = "v${version}";
-    hash = "sha256-ZQxwqp9wepBENPjjmr8SCstSM/9Vsrf0sfAEXGCOhFs=";
+    hash = "sha256-PC49X+l60DvBw+dd0rxG/EOxQVDuDy0G5mIdNWtaj1c=";
   };
 
-  cargoHash = "sha256-oaohbusMXcvGlxXpxCJgvf9b9z6ES5qMCajh9niXSmc=";
+  cargoHash = "sha256-JZ4n2Xv7nnRfrVtJRbhydnvbYifXqL1iiXUwBARVceU=";
 
   buildInputs = [
     apple-sdk
