@@ -117,9 +117,10 @@ pkgs.runCommand "show-me-serve-check"
 
     # Help and argument handling never start a server.
     "${testShowMeServe}/bin/show-me-serve" --help >"$TMPDIR/help.log" 2>&1
-    grep -q 'Usage: show-me-serve \[--public\] \[directory\]' "$TMPDIR/help.log" || fail "The help output does not show the usage line."
+    grep -q 'Usage: show-me-serve \[--public\] \[--port <port>\] \[directory\]' "$TMPDIR/help.log" || fail "The help output does not show the usage line."
     grep -q 'defaults to the current one' "$TMPDIR/help.log" || fail "The help output does not document the default directory."
     grep -q -- '--public' "$TMPDIR/help.log" || fail "The help output does not document --public."
+    grep -q -- '--port <port>  serve on this port' "$TMPDIR/help.log" || fail "The help output does not document --port."
     grep -q 'document reader' "$TMPDIR/help.log" || fail "The help output does not document the automatic modes."
     grep -q 'Serving' "$TMPDIR/help.log" && fail "The help path started serving."
     "${testShowMeServe}/bin/show-me-serve" -h | grep -q 'Usage: show-me-serve' || fail "The short help flag did not print the usage line."
@@ -145,6 +146,19 @@ pkgs.runCommand "show-me-serve-check"
     fi
 
     grep -q 'not an existing directory' "$TMPDIR/missing.log" || fail "A missing directory did not report the expected message."
+
+    # Invalid or missing --port values are usage errors and never start a server.
+    for bad_port in abc 0 70000 08; do
+      status=0
+      "${testShowMeServe}/bin/show-me-serve" --port "$bad_port" "$served" >"$TMPDIR/bad-port.log" 2>&1 || status=$?
+      [ "$status" -eq 2 ] || fail "Port '$bad_port' exited with $status instead of 2."
+      grep -q "Invalid port '$bad_port'" "$TMPDIR/bad-port.log" || fail "Port '$bad_port' did not report the expected message."
+    done
+
+    status=0
+    "${testShowMeServe}/bin/show-me-serve" --port >"$TMPDIR/no-port.log" 2>&1 || status=$?
+    [ "$status" -eq 2 ] || fail "A trailing --port exited with $status instead of 2."
+    grep -q "Option '--port' needs a port number" "$TMPDIR/no-port.log" || fail "A trailing --port did not report the expected message."
 
     # Starts the command in the given mode, waits for the internal URL, checks the
     # generated index, an ordinary file, and the Markdown modes, stops it, and
@@ -353,5 +367,69 @@ pkgs.runCommand "show-me-serve-check"
     if grep -Fxq "label t99 show-me.$port=" "$hc_fail_log"; then
       fail "Should not attempt to clear a label that failed to set."
     fi
+
+    # Waits for the internal URL in the current log and stores it in internal_url.
+    await_internal_url() {
+      internal_url=""
+      for _ in $(seq 1 60); do
+        internal_url=$(grep -oE 'http://[^ ]+/' "$log" 2>/dev/null | head -n 1 || true)
+
+        if [ -n "$internal_url" ]; then
+          return 0
+        fi
+
+        sleep 0.5
+      done
+
+      fail "No internal URL sentence was printed."
+    }
+
+    explicit_port=""
+    for _ in $(seq 1 20); do
+      candidate=$(shuf -i 10000-65535 -n 1)
+      if ! (exec 3<>"/dev/tcp/127.0.0.1/$candidate") 2>/dev/null; then
+        explicit_port="$candidate"
+        break
+      fi
+    done
+    [ -n "$explicit_port" ] || fail "Could not find a free port for the explicit-port test."
+
+    # An explicit port is served as requested.
+    log="$TMPDIR/explicit-port.log"
+    show-me-serve --port "$explicit_port" "$served" >"$log" 2>&1 &
+    tool_pid=$!
+    await_internal_url
+
+    case "$internal_url" in
+      *":$explicit_port/") ;;
+      *) fail "Expected the internal URL on port $explicit_port, got '$internal_url'." ;;
+    esac
+
+    [ "$(curl -fsS "http://127.0.0.1:$explicit_port/hello.txt")" = "show-me-serve-check-payload" ] || fail "The explicit port did not serve the file."
+
+    # A taken explicit port fails clearly and leaves the running server alone.
+    status=0
+    show-me-serve --port "$explicit_port" "$served" >"$TMPDIR/taken-port.log" 2>&1 || status=$?
+    [ "$status" -ne 0 ] || fail "A taken explicit port was accepted."
+    grep -q "Port $explicit_port is already in use" "$TMPDIR/taken-port.log" || fail "A taken explicit port did not name the port: $(cat "$TMPDIR/taken-port.log")"
+    [ "$(curl -fsS "http://127.0.0.1:$explicit_port/hello.txt")" = "show-me-serve-check-payload" ] || fail "The first server stopped serving after a taken-port attempt."
+
+    kill -TERM "$tool_pid"
+    wait "$tool_pid" 2>/dev/null || true
+
+    # A restart on the same port succeeds right after the previous server stops.
+    log="$TMPDIR/restart-port.log"
+    show-me-serve --port "$explicit_port" "$served" >"$log" 2>&1 &
+    tool_pid=$!
+    await_internal_url
+    [ "$(curl -fsS "http://127.0.0.1:$explicit_port/hello.txt")" = "show-me-serve-check-payload" ] || fail "The restarted server did not serve on port $explicit_port."
+
+    kill -TERM "$tool_pid"
+    wait "$tool_pid" 2>/dev/null || true
+
+    if (exec 3<>"/dev/tcp/127.0.0.1/$explicit_port") 2>/dev/null; then
+      fail "Port $explicit_port is still listening after the restart test."
+    fi
+
     touch "$out"
   ''

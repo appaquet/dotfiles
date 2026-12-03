@@ -33,6 +33,7 @@ pkgs.writeShellApplication {
     main() {
       public=""
       help=""
+      requested_port=""
 
       # Options precede the optional directory, as they always have. The
       # directory itself defaults to the current one.
@@ -45,6 +46,16 @@ pkgs.writeShellApplication {
           --public)
             public="1"
             shift
+            ;;
+          --port)
+            if [ "$#" -lt 2 ]; then
+              echo "Option '--port' needs a port number." >&2
+              usage_hint
+              exit 2
+            fi
+
+            requested_port="$2"
+            shift 2
             ;;
           --)
             shift
@@ -64,6 +75,12 @@ pkgs.writeShellApplication {
       if [ -n "$help" ]; then
         usage
         exit 0
+      fi
+
+      if [ -n "$requested_port" ] && ! port_is_valid "$requested_port"; then
+        echo "Invalid port '$requested_port': expected a number from 1 to 65535." >&2
+        usage_hint
+        exit 2
       fi
 
       if [ "$#" -gt 1 ]; then
@@ -96,7 +113,12 @@ pkgs.writeShellApplication {
       trap 'exit 130' INT
       trap 'exit 143' TERM
 
-      start_server
+      if [ -n "$requested_port" ]; then
+        start_server_on_port "$requested_port"
+      else
+        start_server
+      fi
+
       internal_url="http://$host.n3x.net:$port/"
       set_hc_label "$port" "$internal_url"
       echo "Serving $root internally at $internal_url"
@@ -118,7 +140,7 @@ pkgs.writeShellApplication {
     }
 
     usage() {
-      printf '%s\n\n' 'Usage: show-me-serve [--public] [directory]'
+      printf '%s\n\n' 'Usage: show-me-serve [--public] [--port <port>] [directory]'
       printf '%s\n' 'Serve a directory over HTTP and print its internal URL. The directory defaults to the current one.'
       printf '\n'
       printf '%s\n' 'Each request chooses its mode from the path:'
@@ -127,14 +149,15 @@ pkgs.writeShellApplication {
       printf '%s\n' '  *.md and *.markdown      document reader with a docs tree and comments'
       printf '\n'
       printf '%s\n' 'Options:'
-      printf '%s\n' '  --public    also open an anonymous cloudflared quick tunnel for sharing'
-      printf '%s\n' '  -h, --help  print this help and exit'
+      printf '%s\n' '  --public       also open an anonymous cloudflared quick tunnel for sharing'
+      printf '%s\n' '  --port <port>  serve on this port, failing if it is taken, instead of a random free one'
+      printf '%s\n' '  -h, --help     print this help and exit'
       printf '\n'
-      printf '%s\n' 'The command picks a free port and serves every reachable file below the directory' 'without authentication, so choose the narrowest directory that works. File edits' 'appear on the next request.'
+      printf '%s\n' 'Without --port, the command picks a free port. It serves every reachable file below the directory' 'without authentication, so choose the narrowest directory that works. File edits' 'appear on the next request.'
     }
 
     usage_hint() {
-      echo "Usage: show-me-serve [--public] [directory]. Run 'show-me-serve --help' for details." >&2
+      echo "Usage: show-me-serve [--public] [--port <port>] [directory]. Run 'show-me-serve --help' for details." >&2
     }
 
     # Starts the show-me server on a free random port, retrying the pick-and-start
@@ -160,6 +183,28 @@ pkgs.writeShellApplication {
       done
 
       echo "Could not start the show-me server in $root after 5 attempts." >&2
+      tail -n 10 "$server_log" >&2 || true
+      exit 1
+    }
+
+    # Starts the show-me server on the requested port in a single attempt. An
+    # explicit port never falls back to another one, so the URL stays predictable.
+    start_server_on_port() {
+      port="$1"
+
+      if port_is_listening "$port"; then
+        echo "Port $port is already in use." >&2
+        exit 1
+      fi
+
+      bun ${./show-me-serve.ts} --root "$root" --port "$port" --assets ${assets} >"$server_log" 2>&1 &
+      server_pid=$!
+
+      if wait_for_port "$port"; then
+        return 0
+      fi
+
+      echo "The show-me server did not start on port $port." >&2
       tail -n 10 "$server_log" >&2 || true
       exit 1
     }
@@ -255,6 +300,10 @@ pkgs.writeShellApplication {
       clear_hc_label
       stop_children
       rm -rf "$work_dir"
+    }
+
+    port_is_valid() {
+      [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$1" -le 65535 ]
     }
 
     port_is_listening() {

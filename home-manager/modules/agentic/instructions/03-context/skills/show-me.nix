@@ -2,7 +2,7 @@
   nixantic.sources.context-management.skills."show-me" = {
     kind = "directory";
     main = { scope }: {
-      description = "Use when the user explicitly asks to show, visualize, explain visually, mock, or design something, or asks to start or reuse a show-me server.";
+      description = "Use when the user explicitly asks to show, visualize, explain visually, mock, or design something, or asks to start, restart or reuse a show-me server.";
       asCommand = {
         opencode = true;
       };
@@ -84,7 +84,7 @@
         * The server is the live herdr-core terminal running `show-me-serve` for that root, so find it through herdr-core terminal state rather than a remembered job handle. That state carries the URL the server serves, so a later session recovers the URL without scrolling the screen.
         * Reuse it only while that URL answers a bounded probe; otherwise start a new one rather than adopting a server started outside `hc` or taking over a terminal you did not start.
         * Remember the canonical root, the terminal, whether it was started with `--public`, and the URLs it printed, for servers started in the current session.
-        * The mode is fixed at start: changing public mode needs a new server, so the port and both URLs change.
+        * The mode is fixed at start: changing public mode needs a new server. Restart it as described in Restart a server so the internal URL keeps its port; the public URL always changes.
 
         ### Start a server
 
@@ -93,9 +93,14 @@
           scope.skills."herdr-app".reference
         } says how a terminal joins one: Herdr then shows a link to the server and the person can watch the shell, while a hidden terminal gives neither.
         * Keep that terminal running after this session only when the user asks for that; otherwise let it end with the session. Stop and remove it through `hc` when the user asks, or when switching public mode.
-        * The command picks a free port and serves the root. Do not select a port or start a server yourself.
+        * On a fresh start, the command picks a free port: pass `--port` only when restarting a server, and never start a server another way.
         * The internal URL appears only once the port accepts connections, so a fresh start needs no probe: read the terminal once for the URL, or for the failure output to report when none appears.
         * The public tunnel URL appears a few seconds later and is reported as printed, not verified: read the terminal again before concluding failure.
+
+        ### Restart a server
+
+        * When the user asks to restart a server, or a restart is needed to switch public mode, keep its port so open pages and shared internal links keep working: take the port from its internal URL or its `show-me.<port>` terminal label, stop and remove that terminal through `hc`, then start a new one at the same root with `--port <port>` and the same public mode unless the user asked to change it.
+        * If that start reports the port in use, start without `--port` and tell the user the internal URL changed.
 
         ## Validate the served artifact
 
