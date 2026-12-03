@@ -105,18 +105,6 @@ pkgs.runCommand "show-me-serve-check"
       grep -q -- "$marker" "$TMPDIR/body" || fail "$message"
     }
 
-    reject_contains() {
-      content="$1"
-      marker="$2"
-      message="$3"
-
-      printf '%s' "$content" >"$TMPDIR/body"
-
-      if grep -q -- "$marker" "$TMPDIR/body"; then
-        fail "$message"
-      fi
-    }
-
     # Downloads a served path and checks its body contains a marker.
     expect_served() {
       url="$1"
@@ -220,21 +208,26 @@ pkgs.runCommand "show-me-serve-check"
       expect_contains "$index" 'href="/hello.txt"' "The root index does not link hello.txt."
       expect_contains "$index" 'href="/docs/"' "The root index does not link the docs directory."
 
-      # An ordinary HTML file is served unchanged.
+      # Without a page request, files come back unchanged, HTML included.
       expect_served "$base/artifact.html" '<h1>artifact</h1>' "The HTML artifact was not served unchanged."
+      [ "$(curl -fsS "$base/docs/notes.md")" = "$(printf '# Notes\n\nCheck document.')" ] || fail "Markdown without a page request did not return the source."
 
-      # Markdown returns the packaged reader shell, and raw mode returns the source.
-      expect_served "$base/docs/notes.md" 'class="smd-doc"' "Markdown did not return the packaged reader shell."
-      [ "$(curl -fsS "$base/docs/notes.md?raw=1")" = "$(printf '# Notes\n\nCheck document.')" ] || fail "Raw Markdown did not match the source."
+      # A browser page request returns the packaged reader for any file; raw mode returns the source.
+      page=$(curl -fsS -H 'Accept: text/html,*/*;q=0.8' "$base/docs/notes.md")
+      expect_contains "$page" 'class="smd-doc"' "A page request for Markdown did not return the packaged reader."
+      page=$(curl -fsS -H 'Accept: text/html,*/*;q=0.8' "$base/hello.txt")
+      expect_contains "$page" 'class="smd-doc"' "A page request for a text file did not return the packaged reader."
+      [ "$(curl -fsS -H 'Accept: text/html' "$base/docs/notes.md?raw=1")" = "$(printf '# Notes\n\nCheck document.')" ] || fail "Raw Markdown did not match the source."
 
-      # The docs tree reports root-relative Markdown paths only.
+      # The file tree reports every root-relative file path.
       tree=$(curl -fsS "$base/_show-me/tree")
-      expect_contains "$tree" '"docs/notes.md"' "The docs tree is missing docs/notes.md."
-      reject_contains "$tree" 'hello.txt' "The docs tree listed a non-Markdown file."
+      expect_contains "$tree" '"docs/notes.md"' "The file tree is missing docs/notes.md."
+      expect_contains "$tree" '"hello.txt"' "The file tree is missing hello.txt."
 
       # The packaged feedback asset is reachable under the reserved namespace.
       expect_served "$base/_show-me/feedback.js" 'mountFeedback' "The shared feedback asset was not served."
       expect_served "$base/_show-me/feedback-auto.js" 'data-target-id' "The one-line feedback entry was not served."
+      expect_served "$base/_show-me/docs-kind.js" 'fileKind' "The reader's file kind module was not served."
 
       # The diagram runtime is packaged the same way, so both serving paths share it.
       expect_served "$base/_show-me/diagrams.js" 'mountDiagrams' "The diagram runtime was not served."

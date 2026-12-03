@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
-  Docs reader shell served by show-me for Markdown URLs. It carries no document
-  content: the reader fetches the live source, the docs tree, and the shared
+  Reader shell served by show-me when a browser opens any file URL. It carries no
+  file content: the reader fetches the live file, the file tree, and the shared
   feedback component from the server's reserved /_show-me/ namespace.
 -->
 <html lang="en" class="smd">
@@ -31,9 +31,10 @@
       </button>
       <h1 class="smd-title">Docs</h1>
       <span class="smd-path"></span>
+      <a class="smd-btn smd-raw" href="?raw=1" target="_blank" rel="noopener">Raw</a>
     </header>
     <div class="smd-layout">
-      <nav class="smd-nav" id="smd-nav" aria-label="Documents"></nav>
+      <nav class="smd-nav" id="smd-nav" aria-label="Files"></nav>
       <div class="smd-width-handle smd-tree-handle" data-panel="tree" aria-hidden="true"></div>
       <main class="smd-main">
         <div class="smd-outline-frame">

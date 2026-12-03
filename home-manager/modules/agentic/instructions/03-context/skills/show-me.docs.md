@@ -2,26 +2,26 @@
 
 ## Context
 
-`show-me-serve` chooses the experience from the requested path. Read this file when the user reviews Markdown documents through show-me.
+`show-me-serve` chooses the experience from the requested path and whether a browser is opening it as a page. Read this file when the user reviews files through show-me.
 
 ## Instructions
 
 ### Modes
 
 * `/` and directory URLs return a generated index with ordinary links to files and subdirectories. The index stays an index even when the directory holds `index.html`; link `/index.html` explicitly to open that file.
-* Ordinary files are served unchanged with their own content type, so an HTML artifact keeps its CSS, scripts, and images.
-* A `.md` or `.markdown` URL returns the docs reader: the live document, a left-hand tree of every readable Markdown file beneath the serving root, and shared comments. Adding `?raw=1` returns the plain source.
+* A browser opening any file URL gets the reader: the live file in a viewer for its type, a left-hand tree of every readable file beneath the serving root, and shared comments on Markdown documents. Markdown is rendered; HTML and PDF show in a frame; images show inline; text and code show with line numbers; anything else shows its size and type with links to open or download it.
+* `?raw=1`, and every request that does not ask for an HTML page (an artifact's CSS, scripts and images, `fetch`, `curl`), returns the file unchanged with its own content type. Link `<file>?raw=1` to open a file outside the reader.
 * A code fence whose language is `mermaid` renders as a diagram in the document; every other fence keeps its code-block rendering.
 
 ### Scope
 
 * The serving root and its subdirectories are the whole review. Choose the smallest directory that covers the documents; every non-protected file beneath it is reachable without authentication.
 * Hidden and dependency trees such as `.git`, `.env*`, and `node_modules` are excluded, as are `secrets`, `credentials`, and `keys` directories.
-* Refreshing reflects edits and newly added or removed documents. There is no manifest to rebuild and no push update.
+* Refreshing reflects edits and newly added or removed files. There is no manifest to rebuild and no push update.
 
 ### Links and comments
 
-* Document URLs are real URLs. Relative and root-relative links, directory links, and heading fragments behave normally; links to ordinary files leave the reader.
+* File URLs are real URLs. Links to other files beneath the root open in the reader, including links clicked inside a framed HTML artifact; directory links and `?raw=1` links leave it. Heading fragments behave normally.
 * Every heading carries a `#` link: clicking it puts that section's fragment in the URL, so a section can be shared or linked from the chat as `<document URL>#<section>`.
-* Comments belong to the whole serving root and are keyed by root-relative document paths, so one review spans several documents. Drafts stay in that browser.
+* Comments belong to the whole serving root and are keyed by root-relative document paths, so one review spans several documents. Drafts stay in that browser. In the reader, comments cover Markdown documents; an HTML artifact gets comments only from its own feedback include.
 * Ask the user to use Copy all in the comments drawer and paste the result into the chat. There is no submission endpoint.

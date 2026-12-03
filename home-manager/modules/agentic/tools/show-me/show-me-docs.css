@@ -61,6 +61,16 @@
   font-weight: 600;
 }
 
+/* Compact so the top bar keeps the height it has without the button. */
+.smd-raw {
+  flex: none;
+  margin-left: auto;
+  padding: 0.05rem 0.55rem;
+  color: var(--smd-muted);
+  font-size: 0.78rem;
+  text-decoration: none;
+}
+
 .smd-path {
   font-family: var(--smd-mono);
   font-size: 0.82rem;
@@ -167,7 +177,7 @@ body:has(.smfb-drawer.smfb-open) :is(.smd-outline-frame, .smd-outlinetoggle) {
   visibility: hidden;
 }
 
-/* docs tree */
+/* file tree */
 
 .smd-nav {
   position: sticky;
@@ -220,13 +230,27 @@ body:has(.smfb-drawer.smfb-open) :is(.smd-outline-frame, .smd-outlinetoggle) {
 }
 
 .smd-nav a {
-  display: block;
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
   padding: 0.22rem 0.5rem;
   border-radius: 0.35rem;
   color: var(--smd-muted);
   text-decoration: none;
   font-family: var(--smd-mono);
   font-size: 0.8rem;
+}
+
+/* Fixed-width kind marker keeps file names aligned whatever their kind. */
+.smd-kind {
+  flex: none;
+  width: 1.6rem;
+  color: var(--smd-faint);
+  font-size: 0.64rem;
+}
+
+.smd-file-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -288,6 +312,123 @@ body:has(.smfb-drawer.smfb-open) :is(.smd-outline-frame, .smd-outlinetoggle) {
 
 .smd-doc:empty {
   display: none;
+}
+
+/* file viewers */
+
+/* Framed pages take the whole content width and the viewport height, like a tab. */
+.smd-doc[data-view="html"],
+.smd-doc[data-view="pdf"] {
+  max-width: none;
+  padding: 0;
+  overflow: hidden;
+}
+
+.smd-main:has(.smd-doc[data-view="html"], .smd-doc[data-view="pdf"]) {
+  padding-bottom: 1rem;
+}
+
+/* A framed page with the feedback include brings its own comments button; the
+   reader's would sit on top of it. */
+.smd:has(.smd-doc[data-view="html"]) .smfb-launcher {
+  display: none;
+}
+
+/* An unstyled page expects a white canvas, as it would get in its own tab. */
+.smd-frame {
+  display: block;
+  width: 100%;
+  height: calc(100dvh - 5.6rem);
+  min-height: 24rem;
+  border: 0;
+  background: #fff;
+}
+
+/* A checkerboard behind images keeps transparent areas visible. */
+.smd-doc[data-view="image"] {
+  padding: 1rem;
+  text-align: center;
+  background:
+    repeating-conic-gradient(rgba(255, 255, 255, 0.05) 0 25%, transparent 0 50%) 0 0 / 1.2rem 1.2rem,
+    var(--smd-paper);
+}
+
+.smd-doc .smd-image {
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
+}
+
+.smd-doc[data-view="text"] {
+  padding: 0;
+}
+
+.smd-doc .smd-text {
+  margin: 0;
+  padding: 0.8rem 0;
+  background: none;
+  counter-reset: line;
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+
+.smd-text-line {
+  display: block;
+  padding-right: 1rem;
+  white-space: pre;
+}
+
+/* Line numbers are generated content, so they are never selected or copied. */
+.smd-text-line::before {
+  counter-increment: line;
+  content: counter(line);
+  display: inline-block;
+  width: 3.2rem;
+  margin-right: 1rem;
+  padding-right: 0.7rem;
+  border-right: 1px solid var(--smd-border);
+  color: var(--smd-faint);
+  text-align: right;
+}
+
+.smd-info {
+  padding: 1.2rem 0.2rem 0.6rem;
+}
+
+.smd-info-name {
+  margin: 0 0 0.9rem;
+  font-family: var(--smd-mono);
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.smd-info dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.3rem 1.2rem;
+  margin: 0 0 1.2rem;
+  font-size: 0.88rem;
+}
+
+.smd-info dt {
+  color: var(--smd-faint);
+}
+
+.smd-info dd {
+  margin: 0;
+  font-family: var(--smd-mono);
+  overflow-wrap: anywhere;
+}
+
+.smd-info-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.smd-doc .smd-info-actions a {
+  color: var(--smd-text);
+  text-decoration: none;
 }
 /* The mouse-width extender: a slim grab strip on a resizable panel's edge,
    placed at the article's right edge by default. It stays invisible until the

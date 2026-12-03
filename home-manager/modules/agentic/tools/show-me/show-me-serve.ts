@@ -1,6 +1,9 @@
 /**
  * Show-me HTTP server: one command that serves a directory as a generated index,
- * ordinary static files, or a Markdown reader with a docs tree and shared comments.
+ * raw files, or a reader page that shows any file with a file tree and shared comments.
+ *
+ * A file URL returns the reader when the browser asks for a page, and the file's
+ * bytes for `?raw=1` and every other request (subresources, fetch, command-line clients).
  *
  * Every route resolves the request through one access policy beneath the supplied
  * root, and every source byte is read on the request that asks for it.
@@ -17,7 +20,7 @@ const TREE_ASSET = "tree";
 const MARKDOWN_EXTENSIONS = [".md", ".markdown"];
 const BASE_HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 
-/** Non-hidden directory names that never appear in the index or the docs tree. */
+/** Non-hidden directory names that never appear in the index or the file tree. */
 const DENIED_SEGMENTS = new Set(["node_modules", "secrets", "secret", "credentials", "keys"]);
 
 export type AssetMap = Record<string, string>;
@@ -29,7 +32,7 @@ export type HandlerOptions = {
   assets: AssetMap;
   /** Opaque, stable identity for this root, used to scope shared feedback drafts. */
   rootId: string;
-  /** Display label for the docs tree root. */
+  /** Display label for the file tree root. */
   rootLabel: string;
 };
 
@@ -68,7 +71,7 @@ export function createRequestHandler(options: HandlerOptions) {
       return answer(isHead, await handleReserved(decoded, assets, root, rootId, rootLabel));
     }
 
-    return answer(isHead, await handleSource(decoded, url, root, assets));
+    return answer(isHead, await handleSource(decoded, url, request.headers, root, assets));
   };
 }
 
@@ -104,7 +107,7 @@ async function handleReserved(
 ): Promise<Response> {
   const name = decoded.slice(RESERVED_PREFIX.length);
   if (name === TREE_ASSET) {
-    return jsonResponse({ root: { id: rootId, label: rootLabel }, paths: await discoverDocs(root) });
+    return jsonResponse({ root: { id: rootId, label: rootLabel }, paths: await discoverFiles(root) });
   }
   if (name === "" || name.includes("/")) return textResponse("Not found\n", 404);
 
@@ -116,6 +119,7 @@ async function handleReserved(
 async function handleSource(
   decoded: string,
   url: URL,
+  headers: Headers,
   root: string,
   assets: AssetMap,
 ): Promise<Response> {
@@ -135,14 +139,30 @@ async function handleSource(
     }
   }
 
-  if (isMarkdown(resolved.absolute)) {
-    if (url.searchParams.get("raw") === "1") return fileResponse(resolved.absolute, "text/plain; charset=utf-8");
+  if (url.searchParams.get("raw") !== "1" && acceptsPage(headers.get("accept"))) {
     const shell = assets[READER_ASSET];
-    if (!shell) return textResponse("The Markdown reader is not configured\n", 500);
+    if (!shell) return textResponse("The reader is not configured\n", 500);
     return fileResponse(shell, "text/html; charset=utf-8");
   }
 
+  // Markdown is served as plain text so a raw view shows the source instead of a download.
+  if (isMarkdown(resolved.absolute)) return fileResponse(resolved.absolute, "text/plain; charset=utf-8");
   return fileResponse(resolved.absolute);
+}
+
+/**
+ * True when an Accept header asks for an HTML page, as browsers do for tab and
+ * frame navigations. Subresources, fetch() and command-line clients never list
+ * text/html, so they keep receiving the file itself.
+ */
+function acceptsPage(accept: string | null): boolean {
+  if (!accept) return false;
+  return accept.split(",").some((range) => {
+    const [mediaType, ...parameters] = range.split(";").map((part) => part.trim().toLowerCase());
+    if (mediaType !== "text/html") return false;
+    const quality = parameters.find((parameter) => parameter.startsWith("q="));
+    return quality === undefined || Number(quality.slice(2)) > 0;
+  });
 }
 
 // --- access policy ---
@@ -341,9 +361,10 @@ function indexResponse(relative: string, entries: Entry[]): Response {
   });
 }
 
-// --- docs tree ---
+// --- file tree ---
 
-async function discoverDocs(root: string): Promise<string[]> {
+/** Lists every addressable file beneath the root, root-relative and sorted. */
+async function discoverFiles(root: string): Promise<string[]> {
   const found: string[] = [];
   await walk(root, "");
   return found.sort();
@@ -366,7 +387,7 @@ async function discoverDocs(root: string): Promise<string[]> {
         continue;
       }
       if (dirent.isSymbolicLink()) {
-        // A linked document is listed; a linked directory is never walked.
+        // A linked file is listed; a linked directory is never walked.
         try {
           const target = await realpath(absolute);
           if (!isInsideRoot(root, target) || isDeniedRealPath(root, target)) continue;
@@ -374,10 +395,10 @@ async function discoverDocs(root: string): Promise<string[]> {
         } catch {
           continue;
         }
-        if (isMarkdown(dirent.name)) found.push(childRelative);
+        found.push(childRelative);
         continue;
       }
-      if (dirent.isFile() && isMarkdown(dirent.name)) found.push(childRelative);
+      if (dirent.isFile()) found.push(childRelative);
     }
   }
 }

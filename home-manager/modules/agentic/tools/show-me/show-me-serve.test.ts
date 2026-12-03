@@ -11,6 +11,11 @@ const PNG_BYTES = Buffer.from(
   "hex",
 );
 
+// Accept values browsers send for a page navigation and for subresources.
+const NAVIGATE = { headers: { Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" } };
+const IMAGE_ACCEPT = "image/avif,image/webp,image/apng,*/*;q=0.8";
+const STYLE_ACCEPT = "text/css,*/*;q=0.1";
+
 const cleanups: Array<() => Promise<void> | void> = [];
 
 afterEach(async () => {
@@ -63,6 +68,7 @@ const BASE_LAYOUT = {
   "docs/deep/page.md": "# Page\n",
   "empty.md": "",
   "README.MD": "# Upper\n",
+  "src/main.ts": "export const answer = 42;\n",
 };
 
 describe("directory index", () => {
@@ -75,7 +81,7 @@ describe("directory index", () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("text/html");
-    expect(hrefs(body)).toEqual(["/assets/", "/docs/", "/README.MD", "/empty.md", "/index.html", "/notes.md"]);
+    expect(hrefs(body)).toEqual(["/assets/", "/docs/", "/src/", "/README.MD", "/empty.md", "/index.html", "/notes.md"]);
     expect(body).not.toContain("<h1>home page</h1>");
   });
 
@@ -133,13 +139,64 @@ describe("static files", () => {
     expect(Buffer.from(await image.arrayBuffer())).toEqual(PNG_BYTES);
   });
 
-  test("never wrap an ordinary file in the reader", async () => {
+  test("never wrap a file in the reader when no page is requested", async () => {
     const root = await makeRoot(BASE_LAYOUT);
     const server = await start(root, await makeAssets());
 
     const body = await (await server.get("/index.html")).text();
 
     expect(body).not.toContain("reader shell");
+  });
+});
+
+describe("file routing", () => {
+  const FILES: Array<[string, string, string | Buffer]> = [
+    ["/notes.md", "text/plain; charset=utf-8", "# Notes\n"],
+    ["/index.html", "text/html", "<h1>home page</h1>"],
+    ["/assets/pixel.png", "image/png", PNG_BYTES],
+    ["/src/main.ts", "", "export const answer = 42;\n"],
+  ];
+
+  test("return the reader shell for a page navigation to any file", async () => {
+    const root = await makeRoot(BASE_LAYOUT);
+    const server = await start(root, await makeAssets());
+
+    for (const [target] of FILES) {
+      const response = await server.get(target, NAVIGATE);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      expect(await response.text()).toBe(READER_SHELL);
+    }
+  });
+
+  test("return exact bytes for raw mode and for requests not asking for a page", async () => {
+    const root = await makeRoot(BASE_LAYOUT);
+    const server = await start(root, await makeAssets());
+
+    for (const [target, contentType, content] of FILES) {
+      const variants: Array<[string, RequestInit]> = [
+        [`${target}?raw=1`, NAVIGATE],
+        [target, { headers: { Accept: "*/*" } }],
+        [target, { headers: { Accept: IMAGE_ACCEPT } }],
+        [target, { headers: { Accept: STYLE_ACCEPT } }],
+        [target, {}],
+      ];
+      for (const [url, init] of variants) {
+        const response = await server.get(url, init);
+        expect(response.status).toBe(200);
+        if (contentType) expect(response.headers.get("content-type")).toContain(contentType);
+        expect(Buffer.from(await response.arrayBuffer())).toEqual(Buffer.from(content));
+      }
+    }
+  });
+
+  test("keep the generated index for a page navigation to a directory", async () => {
+    const root = await makeRoot(BASE_LAYOUT);
+    const server = await start(root, await makeAssets());
+
+    const body = await (await server.get("/docs/", NAVIGATE)).text();
+
+    expect(hrefs(body)).toEqual(["/", "/docs/deep/", "/docs/guide.md"]);
   });
 
   test("answer HEAD with the GET status and headers and no body", async () => {
@@ -151,13 +208,16 @@ describe("static files", () => {
     expect(index.headers.get("content-type")).toContain("text/html");
     expect(await index.text()).toBe("");
 
-    const markdown = await server.get("/notes.md", { method: "HEAD" });
-    expect(markdown.status).toBe(200);
-    expect(markdown.headers.get("content-type")).toContain("text/html");
-    expect(await markdown.text()).toBe("");
-
-    const get = await server.get("/notes.md");
-    expect(markdown.headers.get("content-length")).toBe(get.headers.get("content-length"));
+    for (const target of ["/notes.md", "/assets/pixel.png"]) {
+      for (const init of [NAVIGATE, {}]) {
+        const head = await server.get(target, { ...init, method: "HEAD" });
+        const get = await server.get(target, init);
+        expect(head.status).toBe(200);
+        expect(head.headers.get("content-type")).toBe(get.headers.get("content-type"));
+        expect(head.headers.get("content-length")).toBe(get.headers.get("content-length"));
+        expect(await head.text()).toBe("");
+      }
+    }
 
     expect((await server.get("/missing.md", { method: "HEAD" })).status).toBe(404);
   });
@@ -182,7 +242,7 @@ describe("markdown", () => {
     const server = await start(root, await makeAssets());
 
     for (const target of ["/notes.md", "/docs/guide.md", "/README.MD"]) {
-      const response = await server.get(target);
+      const response = await server.get(target, NAVIGATE);
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toContain("text/html");
       expect(await response.text()).toBe(READER_SHELL);
@@ -231,7 +291,7 @@ describe("markdown", () => {
     const root = await makeRoot({ "notes.md": "# Notes\n" });
     const server = await start(root);
 
-    const response = await server.get("/notes.md");
+    const response = await server.get("/notes.md", NAVIGATE);
 
     expect(response.status).toBe(500);
     expect(await response.text()).toContain("not configured");
@@ -248,7 +308,7 @@ describe("markdown", () => {
 });
 
 describe("docs tree", () => {
-  test("return root identity and root-relative markdown paths", async () => {
+  test("return root identity and every root-relative file path", async () => {
     const root = await makeRoot(BASE_LAYOUT);
     const server = await start(root);
 
@@ -256,7 +316,18 @@ describe("docs tree", () => {
 
     expect(body.root.id).toMatch(/^[0-9a-f]{16}$/);
     expect(body.root.label).toBe(path.basename(root));
-    expect(body.paths).toEqual(["README.MD", "docs/deep/page.md", "docs/guide.md", "empty.md", "notes.md"]);
+    expect(body.paths).toEqual([
+      "README.MD",
+      "assets/app.js",
+      "assets/pixel.png",
+      "assets/style.css",
+      "docs/deep/page.md",
+      "docs/guide.md",
+      "empty.md",
+      "index.html",
+      "notes.md",
+      "src/main.ts",
+    ]);
     expect(JSON.stringify(body)).not.toContain(root);
   });
 
@@ -272,17 +343,17 @@ describe("docs tree", () => {
     expect(first.root.id).not.toBe(elsewhere.root.id);
   });
 
-  test("see added and deleted documents without a restart", async () => {
+  test("see added and deleted files without a restart", async () => {
     const root = await makeRoot({ "notes.md": "# Notes\n" });
     const server = await start(root);
 
     expect((await (await server.get("/_show-me/tree")).json()).paths).toEqual(["notes.md"]);
 
-    await writeFile(path.join(root, "added.md"), "# Added\n");
-    expect((await (await server.get("/_show-me/tree")).json()).paths).toEqual(["added.md", "notes.md"]);
+    await writeFile(path.join(root, "added.txt"), "added\n");
+    expect((await (await server.get("/_show-me/tree")).json()).paths).toEqual(["added.txt", "notes.md"]);
 
     await rm(path.join(root, "notes.md"));
-    expect((await (await server.get("/_show-me/tree")).json()).paths).toEqual(["added.md"]);
+    expect((await (await server.get("/_show-me/tree")).json()).paths).toEqual(["added.txt"]);
   });
 
   test("skip dependency, hidden, and protected trees", async () => {
@@ -302,7 +373,7 @@ describe("docs tree", () => {
     expect(index).toEqual(["/guide/", "/notes.md"]);
   });
 
-  test("list a linked document but never walk a linked directory", async () => {
+  test("list a linked file but never walk a linked directory", async () => {
     const outside = await mkdtemp(path.join(tmpdir(), "show-me-outside-"));
     cleanups.push(() => rm(outside, { recursive: true, force: true }));
     await writeFile(path.join(outside, "outside.md"), "# Outside\n");

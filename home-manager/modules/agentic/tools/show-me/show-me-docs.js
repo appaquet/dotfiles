@@ -1,15 +1,17 @@
 /**
- * Docs reader for show-me. Renders the live Markdown at the current document URL,
- * builds the docs tree from the server inventory, and mounts the shared feedback
- * component once per served root.
+ * Reader for show-me. Shows the live file at the current URL with a viewer chosen
+ * by its kind (rendered Markdown, framed HTML or PDF, image, text, or file
+ * information), builds the file tree from the server inventory, and mounts the
+ * shared feedback component once per served root.
  */
 
 import { mountDiagrams } from "/_show-me/diagrams.js";
 import { mountFeedback } from "/_show-me/feedback.js";
 import { clampPanelWidth, loadPanelWidth, savePanelWidth } from "/_show-me/docs-width.js";
 import { folderAncestors, loadOpenFolders, saveOpenFolders } from "/_show-me/docs-tree.js";
+import { TEXT_SIZE_LIMIT, fileKind, kindMarker, looksLikeText } from "/_show-me/docs-kind.js";
 
-const MARKDOWN_EXTENSIONS = [".md", ".markdown"];
+const RESERVED_PREFIX = "/_show-me/";
 const TREE_ENDPOINT = "/_show-me/tree";
 const HEADING_PATTERN = /^H[1-6]$/;
 const HEADING_SELECTOR = "h1, h2, h3, h4, h5, h6";
@@ -24,6 +26,7 @@ const els = {
   layout: document.querySelector(".smd-layout"),
   main: document.querySelector(".smd-main"),
   path: document.querySelector(".smd-path"),
+  raw: document.querySelector(".smd-raw"),
   state: document.querySelector(".smd-state"),
   doc: document.querySelector(".smd-doc"),
 };
@@ -52,6 +55,13 @@ const reader = {
 start();
 
 async function start() {
+  // A reader inside a frame means a framed page navigated without the reader
+  // catching it: show the file itself there instead of a reader in a reader.
+  if (window.top !== window) {
+    location.replace(rawHref(location.pathname) + location.hash);
+    return;
+  }
+
   if (!window.marked || !window.DOMPurify) {
     setState("error", "The Markdown renderer could not be loaded. Check the connection and reload.");
     return;
@@ -109,33 +119,32 @@ async function showDocument(target, { push }) {
   reader.abort?.abort();
   const abort = (reader.abort = new AbortController());
 
-  setState("loading", "Loading this document…");
+  setState("loading", "Loading this file…");
   els.doc.replaceChildren();
+  delete els.doc.dataset.view;
   els.outlineList.replaceChildren();
   els.outline.hidden = true;
   els.outlineToggle.hidden = true;
   setOutlineOpen(false);
   const inventoryRequest = fetchTree();
 
-  let text;
+  let content;
   try {
-    const response = await fetch(`${url.pathname}?raw=1`, { cache: "no-store", signal: abort.signal });
-    if (token !== reader.token) return;
-    if (response.status === 404) {
-      setState("missing", "This document does not exist.");
-      return;
-    }
-    if (!response.ok) {
-      setState("error", "This document could not be loaded. Reload to try again.");
-      return;
-    }
-    text = await response.text();
+    content = await loadFile(url, abort.signal);
   } catch (error) {
     if (token !== reader.token || error?.name === "AbortError") return;
-    setState("error", "This document could not be loaded. Reload to try again.");
+    setState("error", "This file could not be loaded. Reload to try again.");
     return;
   }
   if (token !== reader.token) return;
+  if (content.status === 404) {
+    setState("missing", "This file does not exist.");
+    return;
+  }
+  if (content.status !== 200) {
+    setState("error", "This file could not be loaded. Reload to try again.");
+    return;
+  }
 
   const inventory = await inventoryRequest;
   if (inventory) {
@@ -145,13 +154,18 @@ async function showDocument(target, { push }) {
   if (token !== reader.token) return;
   reader.currentPath = url.pathname.replace(/^\/+/, "");
   els.path.textContent = url.pathname;
+  els.raw.href = rawHref(url.pathname);
   document.title = `${fileName(url.pathname)} · ${reader.root.label}`;
 
-  if (text.trim() === "") {
+  if (content.view !== "markdown") {
+    reader.feedback?.setTargets([]);
+    renderFile(content, url);
+    setState(null, "");
+  } else if (content.text.trim() === "") {
     setState("empty", "This document is empty.");
     reader.feedback?.setTargets([]);
   } else {
-    await renderDocument(text, url, abort.signal);
+    await renderDocument(content.text, url, abort.signal);
     // Diagram rendering yields for the Mermaid import and each diagram, so a
     // navigation that started meanwhile owns the DOM now.
     if (token !== reader.token) return;
@@ -162,6 +176,42 @@ async function showDocument(target, { push }) {
   if (push) history.pushState({}, "", url.pathname + url.search + url.hash);
   scrollToFragment(url.hash);
   closeNavigation();
+}
+
+/**
+ * Fetches what the viewer for this file needs and decides that viewer. Framed
+ * and image kinds only need a HEAD answer; text-like kinds read the body, up to
+ * the text size limit, and fall back to the information panel past it or when
+ * the content turns out to be binary.
+ */
+async function loadFile(url, signal) {
+  const kind = fileKind(url.pathname);
+  const needsBody = kind === "markdown" || kind === "text" || kind === "unknown";
+  const response = await fetch(rawHref(url.pathname), {
+    method: needsBody ? "GET" : "HEAD",
+    cache: "no-store",
+    signal,
+  });
+  const info = {
+    status: response.status,
+    size: Number(response.headers.get("content-length") ?? Number.NaN),
+    type: response.headers.get("content-type") ?? "",
+  };
+  if (!response.ok) {
+    await response.body?.cancel();
+    return info;
+  }
+
+  if (kind === "markdown") return { ...info, view: "markdown", text: await response.text() };
+  if (!needsBody) return { ...info, view: kind === "binary" ? "info" : kind };
+  if (info.size > TEXT_SIZE_LIMIT) {
+    await response.body?.cancel();
+    return { ...info, view: "info" };
+  }
+
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (!looksLikeText(bytes)) return { ...info, view: "info" };
+  return { ...info, view: "text", text: new TextDecoder().decode(bytes) };
 }
 
 async function renderDocument(text, documentUrl, signal) {
@@ -397,7 +447,96 @@ function buildSections() {
   return targets;
 }
 
-// --- docs tree ---
+/** Renders every non-Markdown viewer into the document area. */
+function renderFile(content, url) {
+  els.doc.dataset.view = content.view;
+  const raw = rawHref(url.pathname);
+
+  if (content.view === "html" || content.view === "pdf") {
+    const frame = document.createElement("iframe");
+    frame.className = "smd-frame";
+    frame.title = fileName(url.pathname);
+    if (content.view === "html") frame.addEventListener("load", () => watchFrameLinks(frame));
+    frame.src = raw + url.hash;
+    els.doc.append(frame);
+    return;
+  }
+
+  if (content.view === "image") {
+    const image = document.createElement("img");
+    image.className = "smd-image";
+    image.src = raw;
+    image.alt = fileName(url.pathname);
+    els.doc.append(image);
+    return;
+  }
+
+  if (content.view === "text") {
+    els.doc.append(renderText(content.text));
+    appendWidthHandle();
+    return;
+  }
+
+  els.doc.append(renderInfo(content, url));
+}
+
+/** Plain text with line numbers drawn by CSS, so copying a selection skips them. */
+function renderText(text) {
+  const pre = document.createElement("pre");
+  pre.className = "smd-text";
+  const code = document.createElement("code");
+  const lines = text.endsWith("\n") ? text.slice(0, -1).split("\n") : text.split("\n");
+  for (const line of lines) {
+    const row = document.createElement("span");
+    row.className = "smd-text-line";
+    row.textContent = `${line}\n`;
+    code.append(row);
+  }
+  pre.append(code);
+  return pre;
+}
+
+function renderInfo(content, url) {
+  const panel = document.createElement("div");
+  panel.className = "smd-info";
+
+  const title = document.createElement("p");
+  title.className = "smd-info-name";
+  title.textContent = fileName(url.pathname);
+
+  const details = document.createElement("dl");
+  const rows = [
+    ["Size", Number.isFinite(content.size) ? formatSize(content.size) : "Unknown"],
+    ["Type", content.type.split(";")[0] || "Unknown"],
+  ];
+  for (const [label, value] of rows) {
+    const term = document.createElement("dt");
+    term.textContent = label;
+    const description = document.createElement("dd");
+    description.textContent = value;
+    details.append(term, description);
+  }
+
+  const actions = document.createElement("p");
+  actions.className = "smd-info-actions";
+  const open = document.createElement("a");
+  open.className = "smd-btn";
+  open.href = rawHref(url.pathname);
+  open.target = "_blank";
+  open.rel = "noopener";
+  open.textContent = "Open raw";
+  const download = document.createElement("a");
+  download.className = "smd-btn";
+  download.href = rawHref(url.pathname);
+  download.download = fileName(url.pathname);
+  download.textContent = "Download";
+  actions.append(open, download);
+
+  panel.append(title, details, actions);
+  return panel;
+}
+
+// --- file tree ---
 
 function renderTree() {
   const tree = { folders: new Map(), files: [] };
@@ -416,7 +555,7 @@ function renderTree() {
   if (reader.paths.length === 0) {
     const empty = document.createElement("p");
     empty.className = "smd-nav-empty";
-    empty.textContent = "No Markdown documents found.";
+    empty.textContent = "No files found.";
     els.nav.append(empty);
     return;
   }
@@ -443,7 +582,14 @@ function renderTreeLevel(node, prefix) {
     const item = document.createElement("li");
     const link = document.createElement("a");
     link.href = `/${file.path.split("/").map(encodeURIComponent).join("/")}`;
-    link.textContent = file.name;
+    const marker = document.createElement("span");
+    marker.className = "smd-kind";
+    marker.setAttribute("aria-hidden", "true");
+    marker.textContent = kindMarker(fileKind(file.path));
+    const name = document.createElement("span");
+    name.className = "smd-file-name";
+    name.textContent = file.name;
+    link.append(marker, name);
     if (file.path === reader.currentPath) link.setAttribute("aria-current", "page");
     item.append(link);
     list.append(item);
@@ -486,11 +632,8 @@ function closeNavigation() {
 function interceptDocumentLink(event) {
   if (!isPlainClick(event)) return;
 
-  const anchor = event.target.closest?.("a[href]");
-  if (!anchor || anchor.target === "_blank") return;
-
-  const url = new URL(anchor.getAttribute("href"), location.href);
-  if (url.origin !== location.origin || !isMarkdown(url.pathname)) return;
+  const url = readerLink(event.target, location.href);
+  if (!url) return;
 
   // A fragment in this same document is plain anchor navigation: the browser
   // updates the URL and scrolls, so there is nothing to fetch or re-render.
@@ -498,6 +641,48 @@ function interceptDocumentLink(event) {
 
   event.preventDefault();
   showDocument(url.pathname + url.search + url.hash, { push: true });
+}
+
+/**
+ * Catches link clicks inside a framed HTML file on each of its loads, so a link
+ * to another file opens it in the reader instead of inside the frame.
+ */
+function watchFrameLinks(frame) {
+  let frameDocument;
+  try {
+    frameDocument = frame.contentDocument;
+  } catch {
+    return;
+  }
+  if (!frameDocument) return;
+
+  frameDocument.addEventListener("click", (event) => {
+    if (!isPlainClick(event)) return;
+
+    const url = readerLink(event.target, frameDocument.location.href);
+    if (!url) return;
+    // Fragment links inside the framed page stay its own anchor navigation.
+    if (url.hash !== "" && url.pathname === frameDocument.location.pathname) return;
+
+    event.preventDefault();
+    showDocument(url.pathname + url.hash, { push: true });
+  });
+}
+
+/**
+ * The URL a clicked link should open in the reader, or null when the browser
+ * should follow it itself: other origins, new tabs, downloads, raw views,
+ * directory indexes, and the reserved namespace.
+ */
+function readerLink(target, base) {
+  const anchor = target?.closest?.("a[href]");
+  if (!anchor || anchor.target === "_blank" || anchor.hasAttribute("download")) return null;
+
+  const url = new URL(anchor.getAttribute("href"), base);
+  if (url.origin !== location.origin) return null;
+  if (url.pathname.endsWith("/") || url.pathname.startsWith(RESERVED_PREFIX)) return null;
+  if (url.searchParams.get("raw") === "1") return null;
+  return url;
 }
 
 async function navigateToTarget({ targetId }) {
@@ -586,9 +771,20 @@ function setState(kind, message) {
   els.state.hidden = message === "";
 }
 
-function isMarkdown(pathname) {
-  const lower = pathname.toLowerCase();
-  return MARKDOWN_EXTENSIONS.some((extension) => lower.endsWith(extension));
+function rawHref(pathname) {
+  return `${pathname}?raw=1`;
+}
+
+function formatSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
 }
 
 function fileName(pathname) {
