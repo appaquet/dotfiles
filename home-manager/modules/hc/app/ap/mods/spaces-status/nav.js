@@ -1,5 +1,6 @@
 // Navigation along the sidebar's visible rows. Pure — no herdr imports, so bun
 // can test it directly.
+import { foldKey } from "./folders.js";
 
 // visibleNavOrder(sections, folded, folderFolders): `sections` is in display order (the saved
 // machine order); each section holds the display items (folder headers and rows in draw order, from
@@ -12,7 +13,7 @@ export function visibleNavOrder(sections, folded, folderFolders = new Set()) {
     for (const it of items) {
       if (it.kind !== "row") continue;
       if (it.row.hidden) continue;
-      if (it.folder && folderFolders?.has(it.folder)) continue;
+      if (it.folder && folderFolders?.has(foldKey(machine, it.folder))) continue;
       ids.push(it.row.w.id);
     }
   }

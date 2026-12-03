@@ -3,7 +3,7 @@
 // space. Only the module under test and bun's runner are imported.
 
 import { describe, expect, test } from "bun:test";
-import { assignFolders, displayNameFor, folderOfSpace, foldOf, groupFolders, splitName } from "./folders.js";
+import { assignFolders, displayNameFor, folderOfSpace, foldKey, foldOf, groupFolders, splitName } from "./folders.js";
 
 const space = (id, name) => ({ w: { id, name } });
 const main = (id, name) => ({ ...space(id, name), tree: null, kids: 0, hidden: false });
@@ -118,5 +118,17 @@ describe("folderOfSpace", () => {
 
   test("returns null for a space it cannot see", () => {
     expect(folderOfSpace(list(main("a", "velix-code")), { id: "z" })).toBeNull();
+  });
+});
+
+describe("foldKey", () => {
+  test("scopes a folder name to a machine", () => {
+    expect(foldKey("deskapp", "dotcore")).toBe("deskapp:dotcore");
+    expect(foldKey(null, "dotcore")).toBe("local:dotcore");
+    expect(foldKey("local", "dotcore")).toBe("local:dotcore");
+  });
+
+  test("two machines with the same folder name get two keys", () => {
+    expect(foldKey(null, "dotcore")).not.toBe(foldKey("deskapp", "dotcore"));
   });
 });

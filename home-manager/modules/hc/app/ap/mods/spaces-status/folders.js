@@ -18,6 +18,12 @@ export function foldOf(name) {
   return part ? part.prefix : null;
 }
 
+// Fold state is keyed per machines: the same folder name on two machines is two independent
+// groups, not one. A null machine means this computer.
+export function foldKey(machine, name) {
+  return `${machine ?? "local"}:${name}`;
+}
+
 // The suffix of `name` once the folder prefix is stripped, or the name itself.
 export function displayNameFor(name, folder) {
   if (folder && name.startsWith(`${folder}-`)) return name.slice(folder.length + 1);

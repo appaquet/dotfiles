@@ -39,8 +39,18 @@ test("collapsed folders hide their rows; headers are never navigable", () => {
   const sections = [
     { machine: null, items: [folder("velix", 2), row("a", null, {}, "velix"), row("b", null, {}, "velix"), row("o", null, {}, null)] },
   ];
-  expect(visibleNavOrder(sections, new Set(), new Set(["velix"]))).toEqual(["o"]);
+  expect(visibleNavOrder(sections, new Set(), new Set(["local:velix"]))).toEqual(["o"]);
   expect(visibleNavOrder(sections, new Set(), new Set())).toEqual(["a", "b", "o"]);
+});
+
+test("a folder fold on one machine does not fold the same folder on another", () => {
+  const sections = [
+    { machine: null, items: [folder("dotcore", 1), row("local-code", null, {}, "dotcore")] },
+    { machine: "deskapp", items: [folder("dotcore", 1), row("remote-code", "deskapp", {}, "dotcore")] },
+  ];
+  expect(visibleNavOrder(sections, new Set(), new Set(["local:dotcore"]))).toEqual(["remote-code"]);
+  expect(visibleNavOrder(sections, new Set(), new Set(["deskapp:dotcore"]))).toEqual(["local-code"]);
+  expect(visibleNavOrder(sections, new Set(), new Set(["local:dotcore", "deskapp:dotcore"]))).toEqual([]);
 });
 
 test("sections are in display order; the order parameter is not consulted", () => {

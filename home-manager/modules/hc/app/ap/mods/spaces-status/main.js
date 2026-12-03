@@ -10,7 +10,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, terminals, run, nextCommand, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, home, appHome } from "herdr";
 import { CAP, parseGh, prSummary, ciRollup, nextDue, prLook, prTip, hasCi } from "./prs.js";
 import { groupRows } from "./rows.js";
-import { groupFolders, folderOfSpace } from "./folders.js";
+import { groupFolders, folderOfSpace, foldKey } from "./folders.js";
 import { repoName, spaceAvatar } from "./names.js";
 import { readMachineOrder, resolveMachineOrder, moveMachine, trackMachinePress, releaseMachinePress } from "./machine-order.js";
 import { visibleNavOrder, step } from "./nav.js";
@@ -97,7 +97,15 @@ export default class Spaces extends View {
     this.machineOrder = readMachineOrder(localStorage.getItem("machines.order"));
     this.machinePress = null;
     this.repoFolded = new Set(JSON.parse(localStorage.getItem("spaces.folded") ?? "[]")); // repos whose worktree rows are hidden, keyed like g.repo (machine-scoped)
-    this.foldedFolders = new Set(JSON.parse(localStorage.getItem("spaces.folders") ?? "[]")); // folder names whose member rows are hidden
+    this.foldedFolders = new Set(JSON.parse(localStorage.getItem("spaces.folders") ?? "[]").flatMap((entry) => {
+      // Legacy bare folder names folded the folder on every machine; re-encode them per machine.
+      const i = entry.indexOf(":");
+      if (i < 0) {
+        const machines = [...new Set(spaces().map((s) => s.machine ?? null))];
+        return machines.map((m) => foldKey(m, entry));
+      }
+      return [entry];
+    })); // foldKey-scoped folder entries whose member rows are hidden
     // The active space at the last look: a folded group (repo or folder) opens on a change into it, never while it already holds the active space.
     this.lastActive = spaces().find((s) => s.active)?.id ?? null;
     this.navOrder = []; // ids of the rows the sidebar draws, in draw order
@@ -514,8 +522,9 @@ export default class Spaces extends View {
         localStorage.setItem("spaces.folded", JSON.stringify([...this.repoFolded]));
       }
       const folder = folderOfSpace(list, active);
-      if (folder && this.foldedFolders.has(folder)) {
-        this.foldedFolders.delete(folder);
+      const key = folder ? foldKey(active.machine ?? null, folder) : null;
+      if (key && this.foldedFolders.has(key)) {
+        this.foldedFolders.delete(key);
         localStorage.setItem("spaces.folders", JSON.stringify([...this.foldedFolders]));
       }
     }
@@ -579,7 +588,7 @@ export default class Spaces extends View {
       const m = section.machine;
       const headRow = remote.length ? this.machineHeader(m, order, t, collapsed, section.items.filter((it) => it.kind === "row").length) : null;
       if (remote.length && this.folded.has(m)) return headRow ? [headRow] : [];
-      const body = this.renderItems(section.items, t, collapsed, model);
+      const body = this.renderItems(section.items, section.machine, t, collapsed, model);
       if (!body.length) {
         if (loading(m)) return headRow ? [headRow, loadingRow(m)] : [loadingRow(m)];
         if (remote.length) {
@@ -597,15 +606,15 @@ export default class Spaces extends View {
 
   // The rows of one machine section, in draw order: folder headers (always shown, so a collapsed
   // folder can be reopened) followed by the rows that are not hidden and not inside a collapsed folder.
-  renderItems(items, t, collapsed, model) {
+  renderItems(items, machine, t, collapsed, model) {
     const out = [];
     for (const it of items) {
       if (it.kind === "folder") {
-        out.push(this.folderHeader(it, t, collapsed));
+        out.push(this.folderHeader(it, machine, t, collapsed));
         continue;
       }
       if (it.row.hidden) continue;
-      if (it.folder && this.foldedFolders.has(it.folder)) continue;
+      if (it.folder && this.foldedFolders.has(foldKey(machine, it.folder))) continue;
       out.push(collapsed ? this.compact(it.row, t) : this.row({ ...it.row, displayName: it.displayName, folder: it.folder }, t, model));
     }
     return out;
@@ -613,11 +622,13 @@ export default class Spaces extends View {
 
   // A folder header, like a machine header but without drag or machine state: it toggles its
   // members. Its count rides along while folded, mirroring the machine header.
-  folderHeader(it, t, collapsed) {
-    const folded = this.foldedFolders.has(it.name);
-    return h_flex().id(`folder-${it.name}`).h(30).flex_none().px(collapsed ? 2 : 8).gap(9).items_center().text_size(13).text_color(t.dim)
+  folderHeader(it, machine, t, collapsed) {
+    const folded = this.foldedFolders.has(foldKey(machine, it.name));
+    // Ids are element identity in the tree: the same folder name on two machines would be the
+    // same element and the click would land on the wrong one. Scope the id to the machine.
+    return h_flex().id(`folder-${machineKey(machine)}-${it.name}`).h(30).flex_none().px(collapsed ? 2 : 8).gap(9).items_center().text_size(13).text_color(t.dim)
       .cursor_pointer().hover(s => s.bg(t.hover))
-      .on_click((_e, cx) => this.toggleFolderFold(it.name, cx))
+      .on_click((_e, cx) => this.toggleFolderFold(it.name, machine, cx))
       .child(svg("mods/workspace-chrome/folder.svg").size(18).flex_none().text_color(t.dim))
       .when(!collapsed, el => el.child(h_flex().flex_1().items_center().gap(9)
         .child(div().max_w(150).truncate().child(it.name))
@@ -625,8 +636,9 @@ export default class Spaces extends View {
       .when(!collapsed, el => el.child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim)));
   }
 
-  toggleFolderFold(name, cx) {
-    this.foldedFolders.has(name) ? this.foldedFolders.delete(name) : this.foldedFolders.add(name);
+  toggleFolderFold(name, machine, cx) {
+    const key = foldKey(machine, name);
+    this.foldedFolders.has(key) ? this.foldedFolders.delete(key) : this.foldedFolders.add(key);
     localStorage.setItem("spaces.folders", JSON.stringify([...this.foldedFolders]));
     cx.notify();
   }
@@ -733,9 +745,9 @@ export default class Spaces extends View {
       .child(svg(`mods/${SELF}/${icon}`).size(12).text_color(color));
   }
 
-  // Click opens the space's workspace URL in the browser.
   // Fold/unfold a repo's worktree rows. Its own press target, like the PR and URL icons: the row
-  // keeps switching spaces on a click everywhere else.
+  // keeps switching spaces on a click everywhere else. Toggle on release, not on click: release
+  // is the last event the chevron sees, so nothing about the container's redraw can lose it.
   foldChevron(w, g, t) {
     const repo = g.repo;
     const folded = this.repoFolded.has(repo);
@@ -747,7 +759,7 @@ export default class Spaces extends View {
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => {
+      .on_mouse_up("left", (_e, cx) => {
         cx.stop_propagation();
         folded ? this.repoFolded.delete(repo) : this.repoFolded.add(repo);
         localStorage.setItem("spaces.folded", JSON.stringify([...this.repoFolded]));
