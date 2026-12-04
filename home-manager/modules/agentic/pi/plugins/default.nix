@@ -26,7 +26,7 @@ let
 
     # https://github.com/YuGiMob/pi-hashline-edit-pro
     {
-      package = "npm:pi-hashline-edit-pro@7.2.0";
+      package = "npm:pi-hashline-edit-pro@7.2.1";
     }
 
     # https://github.com/tintinweb/pi-subagents
@@ -88,7 +88,7 @@ let
 
     # https://github.com/balaenis/pi-x-ide
     {
-      package = "npm:pi-x-ide@1.20.1";
+      package = "npm:pi-x-ide@1.20.2";
       environment = {
         PI_X_IDE_AUTO_INSTALL.value = "0";
       };
