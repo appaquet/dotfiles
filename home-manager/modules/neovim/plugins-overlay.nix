@@ -3,12 +3,12 @@ final: prev: {
     # https://github.com/zbirenbaum/copilot.lua
     copilot-lua = prev.vimUtils.buildVimPlugin {
       pname = "copilot.lua";
-      version = "59403aefb11f";
+      version = "3ff6dea04cb5";
       src = prev.fetchFromGitHub {
         owner = "zbirenbaum";
         repo = "copilot.lua";
-        rev = "59403aefb11f2522217ac3926c9f262a2cf789d8";
-        sha256 = "sha256-nHoURCjFVs2Y7uWJaXvuXzCOw9hxYuH1E0lR3zwbo+Q=";
+        rev = "3ff6dea04cb514b4031430c5c7c9ab17c6f89e17";
+        sha256 = "sha256-X9ncsTJyy4NRZevePyxgNApXO3UuEfWxXt64nEm4Fxk=";
       };
       meta.homepage = "https://github.com/zbirenbaum/copilot.lua/";
       meta.hydraPlatforms = [ ];
