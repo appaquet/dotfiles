@@ -37,7 +37,7 @@
     waybar # The status bar
     dunst # Notification daemon
     libnotify # Required for dunst
-    swww # Wallpaper daemon (or hyprpaper)
+    awww # Wallpaper daemon (or hyprpaper)
     rofi # App launcher
     kitty # Default terminal (Hyprland's default is kitty)
     networkmanagerapplet # Wifi tray icon
