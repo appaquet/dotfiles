@@ -1,16 +1,6 @@
 { ... }:
 
 let
-  thinkingLevelMap = {
-    off = "none";
-    minimal = "low";
-    low = "low";
-    medium = "medium";
-    high = "xhigh";
-    xhigh = "xhigh";
-    max = "xhigh";
-  };
-
   models = {
     providers.deskapp = {
       baseUrl = "http://deskapp.n3x.net:8080/v1";
@@ -24,6 +14,14 @@ let
         input = [
           "text"
         ];
+
+        # Dotcore maps each effort to the model's own levels; "off" must be sent
+        # explicitly since Pi omits the field otherwise.
+        thinkingLevelMap = {
+          off = "none";
+          xhigh = "xhigh";
+          max = "max";
+        };
       };
 
       compat = {
@@ -42,8 +40,6 @@ let
             "image"
           ];
 
-          inherit thinkingLevelMap;
-
           samplingParams = {
             temperature = 1.0;
             top_p = 0.95;
@@ -58,8 +54,6 @@ let
             "text"
             "image"
           ];
-
-          inherit thinkingLevelMap;
         };
       };
     };
