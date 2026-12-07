@@ -32,6 +32,7 @@
   dotfiles.hc.space-url.vars = [
     "DOTCORE_PUBLIC_ORIGIN"
     "PUBLIC_URL" # relay
+    "APP_URL" # vlx
   ];
 
   home.username = "appaquet";
