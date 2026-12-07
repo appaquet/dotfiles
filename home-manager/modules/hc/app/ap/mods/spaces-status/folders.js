@@ -1,8 +1,9 @@
 // Folder grouping for the spaces sidebar. Spaces sharing a hyphen-separated name prefix cluster
 // under one folder header, e.g. `velix-code` and `velix-docs` under `velix`, shown as `code` and
 // `docs`. One level only — a space whose name is not a prefix + suffix stays top-level, and worktree
-// rows follow the folder of the main row they nest under. Pure — no app imports, so bun can test
-// it directly.
+// rows follow the folder of the main row they nest under. Top-level spaces are drawn first, then
+// each folder as one block, so a space's place follows its name, not where the app appended it.
+// Pure — no app imports, so bun can test it directly.
 
 // The prefix and suffix around the first hyphen, or null when a name has no usable split.
 export function splitName(name) {
@@ -41,23 +42,42 @@ export function assignFolders(rows) {
   });
 }
 
-// The sidebar's display list: a folder header before its first member, then every row tagged with
-// its folder and display name. A folder appears once, no matter how many runs of its members there
-// are; hyphenless spaces stay plain rows in place.
+// The sidebar's display list: top-level rows first (app order), then each folder as one block — its
+// header, then its members — with folders in the order their first member appears. A main row and
+// its worktree rows move as one unit. Every row is tagged with its folder and display name.
 export function groupFolders(rows) {
-  const foldered = assignFolders(rows);
-  const counts = new Map();
-  for (const { folder } of foldered) if (folder) counts.set(folder, (counts.get(folder) ?? 0) + 1);
-  const seen = new Set();
-  const items = [];
-  for (const { row, folder } of foldered) {
-    if (folder && !seen.has(folder)) {
-      seen.add(folder);
-      items.push({ kind: "folder", name: folder, count: counts.get(folder) });
+  const plain = [];
+  const folders = new Map(); // folder -> its rows, in insertion (first member) order
+  for (const { row, folder } of assignFolders(rows)) {
+    if (!folder) {
+      plain.push({ row, folder });
+      continue;
     }
-    items.push({ kind: "row", row, folder, displayName: displayNameFor(row.w.name, folder) });
+    if (!folders.has(folder)) folders.set(folder, []);
+    folders.get(folder).push({ row, folder });
+  }
+
+  const item = ({ row, folder }) => ({ kind: "row", row, folder, displayName: displayNameFor(row.w.name, folder) });
+  const items = plain.map(item);
+  for (const [name, members] of folders) {
+    items.push({ kind: "folder", name, count: members.length });
+    items.push(...members.map(item));
   }
   return items;
+}
+
+// Where dragging `sourceId` onto `targetId` drops, given one machine section's display items: the
+// drop line's side ("top" or "bottom", by drawn order) and the `space.move` index (1-based app
+// position of the target). null when it can't drop: the same row, a row not drawn here, or another
+// block (top-level vs a folder, or two folders), since a space's folder comes from its name.
+export function dropPlan(items, sourceId, targetId) {
+  if (sourceId === targetId) return null;
+  const rows = items.filter((it) => it.kind === "row");
+  const from = rows.findIndex((it) => it.row.w.id === sourceId);
+  const to = rows.findIndex((it) => it.row.w.id === targetId);
+  if (from < 0 || to < 0) return null;
+  if ((rows[from].folder ?? null) !== (rows[to].folder ?? null)) return null;
+  return { side: from < to ? "bottom" : "top", index: rows[to].row.i + 1 };
 }
 
 // The folder a shown space belongs to, for the auto-unfold on a jump into a folder: mains take it

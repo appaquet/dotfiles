@@ -10,7 +10,7 @@ import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, machines, panes, terminals, run, nextCommand, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, home, appHome } from "herdr";
 import { CAP, parseGh, prSummary, ciRollup, nextDue, prLook, prTip, hasCi } from "./prs.js";
 import { groupRows } from "./rows.js";
-import { groupFolders, folderOfSpace, foldKey } from "./folders.js";
+import { groupFolders, folderOfSpace, foldKey, dropPlan } from "./folders.js";
 import { repoName, spaceAvatar } from "./names.js";
 import { readMachineOrder, resolveMachineOrder, moveMachine, trackMachinePress, releaseMachinePress } from "./machine-order.js";
 import { visibleNavOrder, step } from "./nav.js";
@@ -92,8 +92,9 @@ export default class Spaces extends View {
     // worktree appears under its repo instead of jumping there.
     this.shown = new Set(spaces().map((s) => s.id));
     this.born = {};
-    this.pressed = null;
-    this.over = null;
+    this.pressed = null; // id of the space row a drag started on
+    this.over = null; // id of the row it would drop on, null: nowhere it can drop
+    this.sectionItems = new Map(); // machine -> its display items at the last draw, for drag drops
     this.scroll = ScrollHandle.new(); // the list's position: the active space is brought into view through it
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
@@ -612,6 +613,7 @@ export default class Spaces extends View {
       items: groupFolders(rows.filter((r) => (r.w.machine ?? null) === m)),
     }));
     this.navOrder = visibleNavOrder(sections, this.folded, this.foldedFolders);
+    this.sectionItems = new Map(sections.map((section) => [section.machine, section.items]));
 
     // Where the active row lands among the children this returns: the list scrolls by child index.
     this.activeAt = -1;
@@ -883,8 +885,16 @@ export default class Spaces extends View {
     return div().size(7).mx(2).flex_none().rounded(4).bg(tone(t, status));
   }
 
-  row({ w, i, g, tree, kids, displayName, folder }, t, model) {
+  // Where the pressed space would drop onto `w`'s row (see `dropPlan`), null when it can't: rows
+  // only reorder within their machine section and their block (top-level or one folder).
+  dropOn(w) {
+    if (this.pressed === null) return null;
+    return dropPlan(this.sectionItems.get(w.machine ?? null) ?? [], this.pressed, w.id);
+  }
+
+  row({ w, g, tree, kids, displayName, folder }, t, model) {
     const on = w.active;
+    const drop = this.over === w.id ? this.dropOn(w) : null;
     const pr = (shared("space.prs") ?? {})[w.id];
     const terms = spaceTerminals(w.id, model);
     const showMe = spaceShowMe(terms);
@@ -903,31 +913,31 @@ export default class Spaces extends View {
       .rounded(8)
       .when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-      .when(this.pressed === i && this.over !== i, (el) => el.opacity(0.5))
-      .when(this.pressed !== null && this.over === i && this.pressed !== i, (el) => el.child(
+      .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
+      .when(Boolean(drop), (el) => el.child(
         div().absolute().left(0).right(0).h(2).bg(t.accent)
-          .when(this.pressed < i, line => line.bottom(0))
-          .when(this.pressed > i, line => line.top(0)),
+          .when(drop.side === "bottom", line => line.bottom(0))
+          .when(drop.side === "top", line => line.top(0)),
       ))
       .on_mouse_down("left", () => {
-        this.pressed = i;
-        this.over = i;
+        this.pressed = w.id;
+        this.over = w.id;
       })
       .on_mouse_move((_e, cx) => {
-        const source = spaces()[this.pressed];
-        const over = source && (source.machine ?? null) === (w.machine ?? null) ? i : null;
-        if (this.pressed !== null && this.over !== over) {
+        if (this.pressed === null) return;
+        const over = this.pressed === w.id || this.dropOn(w) ? w.id : null;
+        if (this.over !== over) {
           this.over = over;
           cx.notify();
         }
       })
       .on_mouse_up("left", (_e, cx) => {
         const from = this.pressed;
-        const over = this.over;
+        const plan = this.over === w.id ? this.dropOn(w) : null;
         this.pressed = null;
         this.over = null;
-        if (from !== null && over === i && from !== i) run("space.move", { id: spaces()[from].id, index: i + 1 });
-        else if (from === i) run("space.select", { id: w.id });
+        if (plan) run("space.move", { id: from, index: plan.index });
+        else if (from === w.id) run("space.select", { id: w.id });
         cx.notify();
       })
       .on_mouse_down("right", () => this.menu(w))
