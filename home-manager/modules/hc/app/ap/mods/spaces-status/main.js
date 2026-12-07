@@ -6,7 +6,7 @@
 
 import * as fs from "fs/promises";
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, machines, panes, terminals, run, nextCommand, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, home, appHome } from "herdr";
 import { CAP, parseGh, prSummary, ciRollup, nextDue, prLook, prTip, hasCi } from "./prs.js";
 import { groupRows } from "./rows.js";
@@ -41,6 +41,8 @@ const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
+// A space name keeps at least this width next to the row's trailing icons.
+const SIDE_MIN = 48;
 // This mod's folder, for its own icons (`svg()` paths start at the app's folder).
 const SELF = "spaces-status";
 const HOUR = 3600000;
@@ -73,7 +75,7 @@ export default class Spaces extends View {
     this.busy = {}; // pane -> an agent working or a program in front of its shell
     this.ready = {}; // machine -> its layout was readable at the last look
     this.at = {}; // space -> its where() at the last look
-    this.watching = new Set(); // local repos' git folders
+    this.watching = new Map(); // local repo -> its pending (cancellable) folder watch
     // GitHub PRs (see prs.js). gh runs here only, also for other machines' spaces:
     // a PR depends on the repo and bookmark, not on where the checkout is.
     this.gh = undefined; // gh's command once found, null: none or not logged in
@@ -92,12 +94,15 @@ export default class Spaces extends View {
     this.born = {};
     this.pressed = null;
     this.over = null;
+    this.scroll = ScrollHandle.new(); // the list's position: the active space is brought into view through it
+    this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
-    this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]"));
+    this.folded = new Set(savedList("machines.folded"));
     this.machineOrder = readMachineOrder(localStorage.getItem("machines.order"));
     this.machinePress = null;
-    this.repoFolded = new Set(JSON.parse(localStorage.getItem("spaces.folded") ?? "[]")); // repos whose worktree rows are hidden, keyed like g.repo (machine-scoped)
-    this.foldedFolders = new Set(JSON.parse(localStorage.getItem("spaces.folders") ?? "[]").flatMap((entry) => {
+    this.repoFolded = new Set(savedList("spaces.folded")); // repos whose worktree rows are hidden, keyed like g.repo (machine-scoped)
+    this.foldedFolders = new Set(savedList("spaces.folders").flatMap((entry) => {
+      if (typeof entry !== "string") return [];
       // Legacy bare folder names folded the folder on every machine; re-encode them per machine.
       const i = entry.indexOf(":");
       if (i < 0) {
@@ -117,8 +122,7 @@ export default class Spaces extends View {
     cx.timer.every(15000, cx => this.refreshMachines(cx));
     cx.timer.every(3000, (cx) => this.syncForwards(cx));
     cx.timer.every(5000, (cx) => this.probeForwards(cx));
-    // `git status` walks the whole tree, on another machine a process there:
-    // only when its answer could have changed (see `due`).
+    // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
     cx.timer.every(5000, (cx) => this.pollPrs(cx));
     this.startNav(cx);
@@ -163,6 +167,18 @@ export default class Spaces extends View {
     const at = {};
     for (const s of sp) at[s.id] = where(s, ps);
     const keys = new Set(Object.values(at).filter((k) => JSON.parse(k)[1]));
+    for (const k of Object.keys(this.git)) if (!keys.has(k)) {
+      delete this.git[k];
+      delete this.checked[k];
+      this.unsure.delete(k);
+    }
+    // Pruned on its own: `track` may write a place's PR after `git` dropped it.
+    for (const k of Object.keys(this.prOf)) if (!keys.has(k)) delete this.prOf[k];
+    const repos = new Set(Object.values(this.git).filter(Boolean).map((g) => g.repo));
+    for (const [repo, pending] of this.watching) if (!repos.has(JSON.stringify([null, repo]))) {
+      this.watching.delete(repo);
+      pending.cancel();
+    }
     const due = new Set([...keys].filter((k) => !(k in this.git)));
     for (const [id, k] of Object.entries(at)) if (this.at[id] && this.at[id] !== k && keys.has(k)) due.add(k);
     this.at = at;
@@ -213,8 +229,6 @@ export default class Spaces extends View {
         this.pending.clear();
         for (const key of keys) await this.check(key, cx);
       }
-      const used = new Set(Object.values(this.git).filter(Boolean).map((g) => JSON.parse(g.repo)).filter(([on]) => !on).map(([, repo]) => repo));
-      for (const repo of this.watching) if (!used.has(repo)) this.watching.delete(repo);
       this.refreshing = false;
       cx.notify();
     });
@@ -226,24 +240,29 @@ export default class Spaces extends View {
     this.checked[key] = Date.now();
     this.unsure.delete(key);
     try {
-      // No optional locks: a status that touched the index would wake the watch again.
-      // Writes nothing under .git (index lock, fsmonitor cookie): watch() would wake on it.
-      const r = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch"], { cwd, on });
-      if (r.code !== 0) {
+      // Ref-only reads avoid scanning the worktree or waking its index watch. One at a time, like places.
+      // Two reads: a folder name may itself contain a newline.
+      const r = await exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel"], { cwd, on });
+      const common = r.code === 0 ? await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on }) : r;
+      if (r.code !== 0 || common.code !== 0) {
         // Only git's own "no" is remembered as no repo; anything else is asked again.
-        if (!/not a git repository/i.test(r.stderr)) this.unsure.add(key);
-        this.git[key] = null;
+        if (!/not a git repository/i.test(common.stderr)) {
+          this.unsure.add(key);
+          this.git[key] ??= null;
+        } else this.git[key] = null;
         return;
       }
       // The repo's own .git folder names it; a worktree's top differs from it.
-      const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
-      const common = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on });
-      const repo = common.stdout.trim();
-      const name = repoName(repo);
-      const info = { name, branch: null, repo: JSON.stringify([on, repo]), linked: repo !== `${top.stdout.trim()}/.git` };
-      for (const line of r.stdout.split("\n")) {
-        if (line.startsWith("# branch.head ")) info.branch = line.slice(14);
+      const top = r.stdout.replace(/\n$/, ""), repo = common.stdout.replace(/\n$/, "");
+      const head = await exec("git", ["symbolic-ref", "-q", "HEAD"], { cwd, on });
+      // Exit 1 is a detached HEAD; anything else couldn't ask, and must not cache "not jj" in `bookmark`.
+      if (head.code !== 0 && head.code !== 1) {
+        this.unsure.add(key);
+        this.git[key] ??= null;
+        return;
       }
+      const branch = head.code === 0 ? head.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)";
+      const info = { name: repoName(repo), branch, repo: JSON.stringify([on, repo]), linked: repo !== `${top}/.git` };
       // A colocated jj repo leaves git on a detached HEAD: its bookmark names the work.
       if (info.branch === "(detached)") info.branch = await this.bookmark(cwd, on, repo);
       this.git[key] = info;
@@ -312,17 +331,27 @@ export default class Spaces extends View {
     return this.trunk[repo];
   }
 
+  // Wakes the repo's places when its folder changes. Each watch is cancelled by `due` once no shown
+  // place uses the repo, and a stale wake (cancelled or replaced meanwhile) ends its loop.
   watch(repo, cx) {
     if (this.watching.has(repo)) return;
-    this.watching.add(repo);
+    const pending = watchFolder(repo);
+    this.watching.set(repo, pending);
     cx.spawn(async (cx) => {
+      let current = pending;
       try {
-        while (this.watching.has(repo)) {
-          await watchFolder(repo);
+        for (;;) {
+          await current;
+          if (this.watching.get(repo) !== current) return;
           const mine = JSON.stringify([null, repo]);
-          if (this.watching.has(repo)) this.refreshGit(Object.keys(this.git).filter((k) => this.git[k]?.repo === mine), cx);
+          const keys = Object.keys(this.git).filter((k) => this.git[k]?.repo === mine);
+          if (!keys.length) break;
+          this.refreshGit(keys, cx);
+          current = watchFolder(repo);
+          this.watching.set(repo, current);
         }
-      } catch { this.watching.delete(repo); }
+      } catch {}
+      if (this.watching.get(repo) === current) this.watching.delete(repo);
     });
   }
 
@@ -584,30 +613,43 @@ export default class Spaces extends View {
     }));
     this.navOrder = visibleNavOrder(sections, this.folded, this.foldedFolders);
 
+    // Where the active row lands among the children this returns: the list scrolls by child index.
+    this.activeAt = -1;
+    let before = 0;
     return sections.flatMap((section) => {
-      const m = section.machine;
-      const headRow = remote.length ? this.machineHeader(m, order, t, collapsed, section.items.filter((it) => it.kind === "row").length) : null;
-      if (remote.length && this.folded.has(m)) return headRow ? [headRow] : [];
-      const body = this.renderItems(section.items, section.machine, t, collapsed, model);
-      if (!body.length) {
-        if (loading(m)) return headRow ? [headRow, loadingRow(m)] : [loadingRow(m)];
-        if (remote.length) {
-          const empty = h_flex().id(`machine-new-${machineKey(m)}`).h(28).flex_none().px(8).gap(7).items_center().rounded(7)
-            .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
-            .on_click(() => run("space.new", m ? { machine: m } : {}))
-            .child(svg("mods/workspace-chrome/plus.svg").size(12)).when(!collapsed, el => el.child("New space there"));
-          return [headRow, empty];
-        }
-        return [];
-      }
-      return headRow ? [headRow, ...body] : body;
+      const { items, at = -1 } = this.section(section, remote, order, t, collapsed, model, loading, loadingRow);
+      if (at >= 0) this.activeAt = before + at;
+      before += items.length;
+      return items;
     });
+  }
+
+  // One machine section's children, with the active row's index among them (-1 when it isn't drawn).
+  section(section, remote, order, t, collapsed, model, loading, loadingRow) {
+    const m = section.machine;
+    const headRow = remote.length ? this.machineHeader(m, order, t, collapsed, section.items.filter((it) => it.kind === "row").length) : null;
+    if (remote.length && this.folded.has(m)) return { items: headRow ? [headRow] : [] };
+    const { out: body, active } = this.renderItems(section.items, section.machine, t, collapsed, model);
+    if (!body.length) {
+      if (loading(m)) return { items: headRow ? [headRow, loadingRow(m)] : [loadingRow(m)] };
+      if (remote.length) {
+        const empty = h_flex().id(`machine-new-${machineKey(m)}`).h(28).flex_none().px(8).gap(7).items_center().rounded(7)
+          .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+          .on_click(() => run("space.new", { machine: m ?? "" }))
+          .child(svg("mods/workspace-chrome/plus.svg").size(12)).when(!collapsed, el => el.child("New space there"));
+        return { items: [headRow, empty] };
+      }
+      return { items: [] };
+    }
+    return { items: headRow ? [headRow, ...body] : body, at: active < 0 ? -1 : active + (headRow ? 1 : 0) };
   }
 
   // The rows of one machine section, in draw order: folder headers (always shown, so a collapsed
   // folder can be reopened) followed by the rows that are not hidden and not inside a collapsed folder.
+  // Also returns the active row's index in `out`, -1 when it is hidden.
   renderItems(items, machine, t, collapsed, model) {
     const out = [];
+    let active = -1;
     for (const it of items) {
       if (it.kind === "folder") {
         out.push(this.folderHeader(it, machine, t, collapsed));
@@ -615,9 +657,10 @@ export default class Spaces extends View {
       }
       if (it.row.hidden) continue;
       if (it.folder && this.foldedFolders.has(foldKey(machine, it.folder))) continue;
+      if (it.row.w.active) active = out.length;
       out.push(collapsed ? this.compact(it.row, t) : this.row({ ...it.row, displayName: it.displayName, folder: it.folder }, t, model));
     }
-    return out;
+    return { out, active };
   }
 
   // A folder header, like a machine header but without drag or machine state: it toggles its
@@ -668,6 +711,10 @@ export default class Spaces extends View {
           this.previewMachinePress(m, e.position.y, cx);
         })
         .on_mouse_up("left", (e, cx) => this.finishMachinePress(m, order, e.position.y, cx)))
+      .when(machine?.keeps_running_after_logout === false, el => el.child(div().id(`machine-logout-${key}`).flex_none().text_color(t.blocked)
+        .tooltip("Agents stop when you disconnect. Click for the fix.")
+        .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.cancelMachinePress(cx); })
+        .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "machine-add", kind: "dialog", width: 560 }); }).child("⚠")))
       .child(svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none())
       .when(!collapsed, el => el.child(h_flex().flex_1().items_center().gap(7)
           .child(div().max_w(150).truncate().child(m ?? "This computer"))
@@ -681,7 +728,7 @@ export default class Spaces extends View {
             this.previewMachinePress(undefined, e.position.y, cx);
           })
           .on_mouse_up("left", (_e, cx) => this.cancelMachinePress(cx))
-          .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", m ? { machine: m } : {}); }).child("+")))
+          .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
         .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
         .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()))
       .when(over, el => el.child(div().absolute().left(0).right(0).h(2).bg(t.accent)
@@ -889,9 +936,9 @@ export default class Spaces extends View {
           .gap(9)
           .items_center()
           .pl((tree ? 22 : 0) + (folder ? 14 : 0))
-          .when(Boolean(tree), el => el.child(svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim)))
+          .when(Boolean(tree), el => el.child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
           .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
-          .child(div().flex_shrink(0).max_w(150).truncate().text_color(t.foreground).child(displayName ?? w.name))
+          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(displayName ?? w.name))
           .when(kids > 0 && this.repoFolded.has(g.repo), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(String(kids))))
           .child(div().flex_1())
           .when(Boolean(url), (el) => el.child(this.urlIcon(w, url, t)))
@@ -932,12 +979,20 @@ export default class Spaces extends View {
       changed = true;
     }
     if (changed) setShared("space.colors", kept);
+    const list = this.grouped(t, collapsed);
+    const active = sp.find((p) => p.active)?.id;
+    if (active !== this.revealed || this.activeAt !== this.revealedAt) {
+      this.revealed = active;
+      this.revealedAt = this.activeAt;
+      if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
+    }
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
       .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(11.5).text_color(t.dim)
         .when(!collapsed, el => el.child("Spaces"))
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(14))))
-      .child(v_flex().id("spaces-scroll").flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always")
+      .child(v_flex().id("spaces-scroll").flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
+        .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
         .when(!collapsed, el => el
           .on_hover((hovered, cx) => { if (!hovered) this.cancelMachinePress(cx); })
           .on_mouse_down("left", (_e, cx) => this.cancelMachinePress(cx))
@@ -948,7 +1003,7 @@ export default class Spaces extends View {
           this.pressed = null;
           cx.notify();
         })
-        .children(this.grouped(t, collapsed)));
+        .children(list));
   }
 }
 
@@ -974,5 +1029,15 @@ async function forwardHc(args) {
     if (r.code !== 0) console.log(`${SELF}: hc ${args[0]} failed: ${(r.stderr || r.stdout).trim()}`);
   } catch (e) {
     console.log(`${SELF}: hc ${args[0]} failed: ${e}`);
+  }
+}
+
+// A saved list from localStorage, or [] when it is missing or unreadable (a bad saved value must not break the sidebar).
+function savedList(key) {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) ?? "[]");
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
   }
 }
