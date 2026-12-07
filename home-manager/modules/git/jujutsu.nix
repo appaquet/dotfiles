@@ -31,6 +31,10 @@ in
         private-commits = "private()"; # prevent pushing private commits
       };
 
+      remotes.origin = {
+        auto-track-created-bookmarks = "*"; # track bookmarks created locally, so plain `jj git push` pushes them
+      };
+
       revset-aliases = {
         "proj()" = "description(glob:'private: proj*')";
         "nearest_proj(from)" = "heads(first_ancestors(from) & proj())";
