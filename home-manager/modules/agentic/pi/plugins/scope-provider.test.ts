@@ -49,7 +49,7 @@ type Model = {
   compat?: { thinkingFormat?: string };
   thinkingLevelMap?: Record<string, string | null>;
 };
-type ScopeEntry = { model: string; thinking?: string };
+type ScopeEntry = { model: string | string[]; thinking?: string };
 type ScopePrompt = { enable?: string; disable?: string };
 type ScopePreset = {
   main: ScopeEntry;
@@ -112,8 +112,35 @@ class TestRegistry {
   readonly providerStreamCalls: TargetStreamCall[] = [];
 
   readonly authWithoutKey: string[] = [];
+  readonly refreshCalls: Array<{
+    providers?: readonly string[];
+    allowNetwork?: boolean;
+    signal?: AbortSignal;
+  }> = [];
+  // Models a refresh adds, standing in for a server that now serves them;
+  // "throw" and "hang" simulate an unreachable server.
+  refreshAdds: Model[] = [];
+  refreshBehavior: "ok" | "throw" | "hang" = "ok";
+
   find(provider: string, id: string): Model | undefined {
     return this.models.get(`${provider}/${id}`);
+  }
+
+  getAll(): Model[] {
+    return [...this.models.values()];
+  }
+
+  async refresh(options: {
+    providers?: readonly string[];
+    allowNetwork?: boolean;
+    signal?: AbortSignal;
+  }): Promise<{ aborted: boolean; errors: Map<string, Error> }> {
+    this.refreshCalls.push(options);
+    if (this.refreshBehavior === "throw") throw new Error("server unreachable");
+    if (this.refreshBehavior === "hang") return new Promise(() => {});
+    for (const model of this.refreshAdds)
+      this.models.set(`${model.provider}/${model.id}`, model);
+    return { aborted: false, errors: new Map() };
   }
 
   // Target providers complete through their own streamSimple: record the
@@ -193,6 +220,8 @@ type Harness = {
   ctx: TestContext;
   command: ScopeCommand;
   completions: ScopeCompletion;
+  modelCommand: ScopeCommand;
+  modelCompletions: ScopeCompletion;
   modelSelect: (event: any, ctx: TestContext) => void;
   setModelCalls: any[];
   setModelResult: boolean;
@@ -331,6 +360,7 @@ beforeEach(() => {
   delete (globalThis as Record<string, unknown>).__PI_SCOPE_SEQ__;
   (globalThis as Record<string, unknown>).activePreset = "codex";
   delete (globalThis as Record<string, unknown>).followModel;
+  delete (globalThis as Record<string, unknown>).modelPins;
   (globalThis as Record<string, unknown>).upgradedPreset = undefined;
   (globalThis as Record<string, unknown>).rewriteDisabled = false;
   compactCalls = [];
@@ -467,6 +497,12 @@ async function createHarness(
     completions: () => {
       throw new Error("scope completions were not registered");
     },
+    modelCommand: async () => {
+      throw new Error("scope-model command was not registered");
+    },
+    modelCompletions: () => {
+      throw new Error("scope-model completions were not registered");
+    },
     modelSelect: () => {
       throw new Error("model_select handler was not registered");
     },
@@ -524,13 +560,18 @@ async function createHarness(
       }
     },
     registerCommand: (
-      _name: string,
+      name: string,
       registration: {
         description: string;
         handler: ScopeCommand;
         getArgumentCompletions: ScopeCompletion;
       },
     ) => {
+      if (name === "scope-model") {
+        harness.modelCommand = registration.handler;
+        harness.modelCompletions = registration.getArgumentCompletions;
+        return;
+      }
       command = registration.handler;
       completions = registration.getArgumentCompletions;
       harness.commandDescription = registration.description;
@@ -3310,4 +3351,260 @@ test("starts a session whose active preset has a malformed prompt", async () => 
     "Local main model [S]",
   );
   expect(harness.beforeAgentStart()).toBeUndefined();
+});
+
+// Candidate model lists and /scope-model pins.
+
+const listPresets: ScopeConfig = {
+  codex: {
+    main: { model: "old/old-main" },
+    remap: { "scoped/summary": { model: "old/old-main", thinking: "low" } },
+  },
+  local: {
+    main: { model: ["desk/qwen", "desk/inkling"], thinking: "medium" },
+    remap: {
+      "scoped/mid": { model: ["desk/qwen", "desk/inkling"], thinking: "low" },
+      "scoped/junior": { model: "old/old-main", thinking: "off" },
+      "scoped/summary": { model: ["desk/qwen", "desk/inkling"], thinking: "off" },
+    },
+  },
+};
+
+function listModels(...deskIds: string[]): Model[] {
+  return [
+    target("old", "old-main", "Cloud main model"),
+    ...deskIds.map((id) => target("desk", id, `Desk ${id}`)),
+  ];
+}
+
+async function createListHarness(
+  deskIds: string[],
+  options: Parameters<typeof createHarness>[1] = {},
+): Promise<Harness> {
+  launchOnLocal();
+  return createHarness(listPresets, {
+    apiKeys: { old: "old-key", desk: "desk-key" },
+    models: listModels(...deskIds),
+    ...options,
+  });
+}
+
+async function resolvedTarget(harness: Harness, alias: string): Promise<string> {
+  await scopedStream(harness, alias);
+  const call = lastTargetCall(harness);
+  return `${call?.provider}/${call?.model.id}`;
+}
+
+function notices(harness: Harness): Array<{ text: string; error?: boolean }> {
+  return harness.entries.map((entry) => entry.data);
+}
+
+test("a candidate list resolves to its first served model and fixed entries keep theirs", async () => {
+  const harness = await createListHarness(["inkling"]);
+
+  expect(await resolvedTarget(harness, "main")).toBe("desk/inkling");
+  expect(await resolvedTarget(harness, "mid")).toBe("desk/inkling");
+  expect(await resolvedTarget(harness, "junior")).toBe("old/old-main");
+  expect(notices(harness)).toEqual([]);
+  expect(harness.registry.refreshCalls).toHaveLength(1);
+  expect(harness.registry.refreshCalls[0]).toMatchObject({
+    providers: ["desk"],
+    allowNetwork: true,
+  });
+  expect(harness.registry.refreshCalls[0].signal).toBeInstanceOf(AbortSignal);
+});
+
+test("session start refreshes the model list before resolving candidates", async () => {
+  launchOnLocal();
+  const harness = await createListHarness(["inkling"], { deferSessionStart: true });
+  harness.registry.refreshAdds = [target("desk", "qwen", "Desk qwen")];
+
+  await harness.startSession();
+
+  expect(await resolvedTarget(harness, "main")).toBe("desk/qwen");
+  expect(harness.registry.find("scoped", "main")?.name).toBe("Desk qwen [S]");
+});
+
+test("presets without candidate lists never refresh the model registry", async () => {
+  const harness = await createHarness(listPresets, {
+    apiKeys: { old: "old-key", desk: "desk-key" },
+    models: listModels("inkling"),
+  });
+
+  expect(await resolvedTarget(harness, "main")).toBe("old/old-main");
+  expect(harness.registry.refreshCalls).toEqual([]);
+});
+
+test("a failing refresh still resolves candidates from the current registry", async () => {
+  const harness = await createListHarness(["qwen"], { deferSessionStart: true });
+  harness.registry.refreshBehavior = "throw";
+
+  await harness.startSession();
+
+  expect(harness.registry.refreshCalls).toHaveLength(1);
+  expect(await resolvedTarget(harness, "main")).toBe("desk/qwen");
+});
+
+test("no listed model served falls back to another model of the provider with one warning", async () => {
+  const harness = await createListHarness(["gemma"]);
+
+  expect(await resolvedTarget(harness, "main")).toBe("desk/gemma");
+  expect(await resolvedTarget(harness, "mid")).toBe("desk/gemma");
+  expect(await resolvedTarget(harness, "junior")).toBe("old/old-main");
+  expect(notices(harness)).toEqual([
+    {
+      text: 'scope: preset "local" has none of its listed models available; using desk/gemma for main, mid, summary',
+      error: false,
+    },
+  ]);
+});
+
+test("a candidate provider serving nothing keeps the session start error", async () => {
+  const harness = await createListHarness([]);
+
+  expect(notices(harness)).toEqual([
+    {
+      text: 'scope: ERROR — preset "local" has no resolvable scoped/main target; scoped/main requests will fail. Check the scopeProvider settings and models.',
+      error: true,
+    },
+  ]);
+});
+
+test("switching to a list preset refreshes and resolves its candidates", async () => {
+  const harness = await createHarness(listPresets, {
+    apiKeys: { old: "old-key", desk: "desk-key" },
+    models: listModels("inkling"),
+  });
+  harness.registry.refreshAdds = [target("desk", "qwen", "Desk qwen")];
+
+  await harness.command("local", harness.ctx);
+
+  expect(harness.registry.refreshCalls).toHaveLength(1);
+  expect(await resolvedTarget(harness, "main")).toBe("desk/qwen");
+  expect(harness.ctx.thinkingLevel).toBe("medium");
+});
+
+test("/scope-model pins list entries to any served model and keeps role thinking", async () => {
+  const harness = await createListHarness(["qwen", "inkling", "gemma"]);
+  harness.ctx.thinkingLevel = "high";
+
+  await harness.modelCommand("desk/gemma", harness.ctx);
+
+  expect(await resolvedTarget(harness, "main")).toBe("desk/gemma");
+  expect(await resolvedTarget(harness, "mid")).toBe("desk/gemma");
+  expect(await resolvedTarget(harness, "junior")).toBe("old/old-main");
+  expect(harness.ctx.thinkingLevel).toBe("medium");
+  expect(harness.sessionEntries.at(-2)).toEqual({
+    type: "custom",
+    customType: "scope-model-pins",
+    data: { pins: { local: "desk/gemma" } },
+  });
+  expect(notices(harness).at(-1)).toEqual({
+    text: 'scope model: desk/gemma pinned for preset "local"',
+    error: false,
+  });
+});
+
+test("a saved pin is restored on restart and shared with sub-agent sessions", async () => {
+  const first = await createListHarness(["qwen", "gemma"]);
+  await first.modelCommand("desk/gemma", first.ctx);
+  const savedEntries = [...first.sessionEntries];
+
+  delete (globalThis as Record<string, unknown>).modelPins;
+  const restored = await createListHarness(["qwen", "gemma"], {
+    sessionEntries: savedEntries,
+  });
+  expect(await resolvedTarget(restored, "main")).toBe("desk/gemma");
+
+  const child = await createListHarness(["qwen", "gemma"], {
+    parentSession: "/sessions/parent.jsonl",
+  });
+  expect(await resolvedTarget(child, "mid")).toBe("desk/gemma");
+  expect(child.registry.refreshCalls).toEqual([]);
+});
+
+test("/scope-model auto clears the pin and returns to the model list", async () => {
+  const harness = await createListHarness(["qwen", "gemma"]);
+  await harness.modelCommand("desk/gemma", harness.ctx);
+
+  await harness.modelCommand("auto", harness.ctx);
+
+  expect(await resolvedTarget(harness, "main")).toBe("desk/qwen");
+  expect(harness.sessionEntries.at(-2)).toEqual({
+    type: "custom",
+    customType: "scope-model-pins",
+    data: { pins: {} },
+  });
+  expect(notices(harness).at(-1)?.text).toBe(
+    'scope model: automatic for preset "local" (scoped/main -> desk/qwen)',
+  );
+});
+
+test("a pinned model that is no longer served falls back to the list with a warning", async () => {
+  (globalThis as Record<string, unknown>).modelPins = {
+    local: { provider: "desk", id: "gone" },
+  };
+
+  const harness = await createListHarness(["inkling"]);
+
+  expect(await resolvedTarget(harness, "main")).toBe("desk/inkling");
+  expect(notices(harness)).toEqual([
+    {
+      text: 'scope: pinned model desk/gone is not available; preset "local" uses its model list (/scope-model to pick another)',
+      error: false,
+    },
+  ]);
+});
+
+test("/scope-model selector lists auto and served models; cancelling changes nothing", async () => {
+  const harness = await createListHarness(["qwen", "gemma"]);
+  const entriesBefore = [...harness.sessionEntries];
+  harness.selection = undefined;
+
+  await harness.modelCommand("", harness.ctx);
+
+  expect(harness.selectorCalls).toEqual([
+    {
+      title: "Select scope model:",
+      values: ["auto", "desk/qwen", "desk/gemma"],
+      initialSearchInput: "",
+      initialSelectedValue: "auto",
+    },
+  ]);
+  expect(harness.sessionEntries).toEqual(entriesBefore);
+  expect(await resolvedTarget(harness, "main")).toBe("desk/qwen");
+});
+
+test("/scope-model completions list auto and served candidate-provider models", async () => {
+  const harness = await createListHarness(["qwen", "gemma"]);
+
+  expect(harness.modelCompletions("")).toEqual([
+    { value: "auto", label: "auto", description: "use the preset's model list" },
+    { value: "desk/qwen", label: "desk/qwen", description: "Desk qwen" },
+    { value: "desk/gemma", label: "desk/gemma", description: "Desk gemma" },
+  ]);
+  expect(harness.modelCompletions("gem")).toEqual([
+    { value: "desk/gemma", label: "desk/gemma", description: "Desk gemma" },
+  ]);
+  expect(harness.modelCompletions("zzz")).toBeNull();
+});
+
+test("/scope-model without a model list only reports it", async () => {
+  const harness = await createHarness(listPresets, {
+    apiKeys: { old: "old-key", desk: "desk-key" },
+    models: listModels("qwen"),
+  });
+  const entriesBefore = [...harness.sessionEntries];
+
+  await harness.modelCommand("desk/qwen", harness.ctx);
+
+  expect(harness.sessionEntries.slice(entriesBefore.length)).toEqual([
+    {
+      type: "custom",
+      customType: "scoped",
+      data: { text: 'scope model: preset "codex" has no model list to pick from', error: false },
+    },
+  ]);
+  expect((globalThis as Record<string, unknown>).modelPins).toBeUndefined();
+  expect(await resolvedTarget(harness, "main")).toBe("old/old-main");
 });

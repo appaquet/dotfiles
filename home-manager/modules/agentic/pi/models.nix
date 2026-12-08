@@ -58,6 +58,13 @@ let
       };
     };
   };
+
+  # Ordered preference for the local preset: the first model deskapp serves
+  # wins; `/scope-model` pins another served model at runtime.
+  localModels = [
+    "deskapp/qwen4-35b-a3b"
+    "deskapp/inkling-2-mini"
+  ];
 in
 {
   dotfiles.pi.settings = {
@@ -68,7 +75,7 @@ in
     scopeProvider = {
       local = {
         main = {
-          model = "deskapp/inkling-2-mini";
+          model = localModels;
           thinking = "medium";
         };
         prompt = {
@@ -77,31 +84,31 @@ in
         };
         remap = {
           "scoped/junior" = {
-            model = "deskapp/inkling-2-mini";
+            model = localModels;
             thinking = "off";
           };
           "scoped/summary" = {
-            model = "deskapp/inkling-2-mini";
+            model = localModels;
             thinking = "off";
           };
           "scoped/mid" = {
-            model = "deskapp/inkling-2-mini";
+            model = localModels;
             thinking = "low";
           };
           "scoped/senior" = {
-            model = "deskapp/inkling-2-mini";
+            model = localModels;
             thinking = "medium";
           };
           "scoped/staff" = {
-            model = "deskapp/inkling-2-mini";
+            model = localModels;
             thinking = "xhigh";
           };
           "scoped/principal" = {
-            model = "deskapp/inkling-2-mini";
+            model = localModels;
             thinking = "xhigh";
           };
           "scoped/reviewer" = {
-            model = "deskapp/inkling-2-mini";
+            model = localModels;
             thinking = "xhigh";
           };
         };

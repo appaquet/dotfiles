@@ -8,6 +8,12 @@
  * completion (agent loop, raw `ModelRegistry.complete`, summaries) to the
  * concrete target provider, so no payload rewriting is needed.
  *
+ * An entry's `model` may be an ordered candidate list: registration refreshes
+ * the model lists of the providers it names (bounded), then uses the first
+ * candidate the registry holds, else any model of the first candidate's
+ * provider with a warning. `/scope-model` pins the active preset's list
+ * entries to any served model, per preset, persisted in the session.
+ *
  * /tree branch summaries route to a dedicated per-preset target
  * (`scoped/summary`), independent of the active work model. Compaction uses
  * the same target only when enabled via PI_SCOPE_SUMMARY_COMPACTION; by
@@ -46,7 +52,12 @@ import {
 } from "../lib/fuzzy-selector.ts";
 
 type SummaryThinkingLevel = NonNullable<Parameters<typeof compact>[6]>;
-type ScopeEntry = { model: string; thinking?: SummaryThinkingLevel };
+type ModelRef = { provider: string; id: string };
+/**
+ * One alias mapping: a `provider/id` model, or an ordered candidate list whose
+ * first model present in the registry wins at registration time.
+ */
+type ScopeEntry = { model: string | string[]; thinking?: SummaryThinkingLevel };
 /** Optional instruction prompt pair injected into the model context for a preset. */
 type ScopePrompt = { enable?: string; disable?: string };
 type ScopePreset = {
@@ -57,7 +68,10 @@ type ScopePreset = {
 type ScopeMapping = {
   preset: string;
   entries: Record<string, ScopeEntry>;
-  targets: Record<string, { provider: string; id: string }>;
+  // Configured target per alias; for a candidate-list entry, its first candidate.
+  targets: Record<string, ModelRef>;
+  // Ordered candidates of the aliases configured with a model list.
+  candidates: Record<string, ModelRef[]>;
 };
 /** Request credentials resolved for one concrete target provider. */
 type TargetAuth = {
@@ -71,6 +85,10 @@ type ScopeRegistration = {
   mainAvailable: boolean;
   summaryAvailable: boolean;
   failure?: string;
+  // Targets after candidate-list, pin and fallback resolution.
+  targets?: Record<string, ModelRef>;
+  // One-line notices to publish once the registration is committed.
+  warnings?: string[];
   concreteModels?: Record<string, any>;
   targetAuth?: Record<string, TargetAuth>;
   providerConfig?: any;
@@ -85,7 +103,8 @@ type ScopedSummaryTarget = {
 type ScopeSnapshot = {
   preset: string;
   entries: Record<string, ScopeEntry>;
-  targets: Record<string, { provider: string; id: string }>;
+  targets: Record<string, ModelRef>;
+  candidates: Record<string, ModelRef[]>;
   concreteModels: Record<string, any>;
   targetAuth: Record<string, TargetAuth>;
   activePreset?: string;
@@ -110,6 +129,14 @@ const SUMMARY_ALIAS = "summary";
 const NONE_SCOPE = "none";
 const SCOPE_STATE_ENTRY = "scope-provider-state";
 const SCOPE_PROMPT_ENTRY = "scope-prompt";
+const SCOPE_MODEL_PINS_ENTRY = "scope-model-pins";
+
+// /scope-model value that clears the active preset's pin.
+const AUTO_MODEL = "auto";
+
+// Bound on the candidate-provider model list refresh: an unreachable local
+// server must not stall session start or a scope switch.
+const CANDIDATE_REFRESH_TIMEOUT_MS = 5_000;
 
 // Stub entries so `scoped/<id>` resolves before session_start upgrades them
 // from the live registry; upgrade failure fails loud (see session_start).
@@ -157,6 +184,8 @@ const scopeProcess: {
   upgradedPreset?: string;
   rewriteDisabled?: boolean;
   followModel?: { provider: string; id: string };
+  // Per-preset /scope-model pins, shared with re-imported sub-agent sessions.
+  modelPins?: Record<string, ModelRef>;
 } = globalThis as any;
 if (!scopeProcess.activePreset)
   scopeProcess.activePreset = process.env.PI_SCOPE ?? "go";
@@ -177,6 +206,7 @@ const state: ScopeMapping & {
   preset: process.env.PI_SCOPE ?? "go",
   entries: {},
   targets: {},
+  candidates: {},
   concreteModels: {},
   targetAuth: {},
 };
@@ -252,7 +282,7 @@ export function findSavedScopePreset(
 function buildPreset(name: string): ScopeMapping | undefined {
   if (name === NONE_SCOPE) {
     // Built-in scope: no config entry, no static targets.
-    return { preset: NONE_SCOPE, entries: {}, targets: {} };
+    return { preset: NONE_SCOPE, entries: {}, targets: {}, candidates: {} };
   }
   const cfg = readScopeConfig();
   const preset = cfg[name];
@@ -263,28 +293,51 @@ function buildPreset(name: string): ScopeMapping | undefined {
     return undefined;
   }
 
-  const mapping: ScopeMapping = { preset: name, entries: {}, targets: {} };
+  const mapping: ScopeMapping = {
+    preset: name,
+    entries: {},
+    targets: {},
+    candidates: {},
+  };
   const table: Array<[string, ScopeEntry]> = [
     ["scoped/main", preset.main],
     ...Object.entries(preset.remap),
   ];
   for (const [key, entry] of table) {
     const bare = key.split("/").pop() as string;
-    const slash = entry.model.indexOf("/");
-    if (!bare || slash < 0) {
-      debug(`buildPreset: bad entry "${key}" -> "${entry.model}"`);
+    const refs = parseModelRefs(entry?.model);
+    if (!bare || refs.length === 0) {
+      debug(`buildPreset: bad entry "${key}" -> ${JSON.stringify(entry?.model)}`);
       continue;
     }
+
     mapping.entries[bare] = entry;
-    mapping.targets[bare] = {
-      provider: entry.model.slice(0, slash),
-      id: entry.model.slice(slash + 1),
-    };
+    mapping.targets[bare] = refs[0];
+    if (Array.isArray(entry.model)) mapping.candidates[bare] = refs;
   }
   debug(
-    `buildPreset: resolved preset "${name}" (main -> ${preset.main.model})`,
+    `buildPreset: resolved preset "${name}" (main -> ${JSON.stringify(preset.main?.model)})`,
   );
   return mapping;
+}
+
+/** Parse a `provider/id` string or candidate list, dropping malformed items. */
+function parseModelRefs(model: unknown): ModelRef[] {
+  const items = Array.isArray(model) ? model : [model];
+  const refs: ModelRef[] = [];
+  for (const item of items) {
+    const ref = typeof item === "string" ? parseModelRef(item) : undefined;
+    if (ref) refs.push(ref);
+    else debug(`parseModelRefs: ignoring malformed model ${JSON.stringify(item)}`);
+  }
+  return refs;
+}
+
+/** Parse one `provider/id` reference; the id may itself contain slashes. */
+function parseModelRef(value: string): ModelRef | undefined {
+  const slash = value.indexOf("/");
+  if (slash <= 0 || slash === value.length - 1) return undefined;
+  return { provider: value.slice(0, slash), id: value.slice(slash + 1) };
 }
 
 /** Point state at a preset during initial extension setup. */
@@ -294,6 +347,7 @@ function applyPreset(name: string): boolean {
   state.preset = mapping.preset;
   state.entries = mapping.entries;
   state.targets = mapping.targets;
+  state.candidates = mapping.candidates;
   return true;
 }
 
@@ -461,17 +515,26 @@ function registerScopeStubs(pi: any): void {
   debug("factory: registered scoped stubs");
 }
 
-/** Prepare a provider replacement without changing committed scope state. */
+/**
+ * Prepare a provider replacement without changing committed scope state.
+ * With `refresh`, the model lists of the providers the candidate lists name
+ * are re-fetched first, so newly served models are seen without a restart.
+ */
 async function prepareScopeRegistration(
   ctx: any,
   mapping: ScopeMapping,
+  refresh: boolean,
 ): Promise<ScopeRegistration> {
+  if (refresh) await refreshCandidateProviders(ctx, mapping);
+  const resolution = resolveTargets(ctx.modelRegistry, mapping);
+  const targets = resolution.targets;
+
   const concreteModels: Record<string, any> = {};
   const models: any[] = [];
   let mainAvailable = false;
   for (const id of SCOPE_IDS) {
     const entry = mapping.entries[id];
-    const target = mapping.targets[id];
+    const target = targets[id];
     if (!entry || !target) continue;
     const m = ctx.modelRegistry.find(target.provider, target.id);
     if (!m) {
@@ -509,7 +572,7 @@ async function prepareScopeRegistration(
   // routing compaction or branch summaries at summary time. It is never added
   // to `models`, so scoped/summary stays out of normal model selection.
   const summaryEntry = mapping.entries[SUMMARY_ALIAS];
-  const summaryTarget = mapping.targets[SUMMARY_ALIAS];
+  const summaryTarget = targets[SUMMARY_ALIAS];
   let summaryAvailable = false;
   if (summaryEntry && summaryTarget) {
     const summaryModel = ctx.modelRegistry.find(
@@ -540,7 +603,7 @@ async function prepareScopeRegistration(
     debug("prepareScopeRegistration: scoped/main target is not resolvable");
     return { count: 0, mainAvailable, summaryAvailable };
   }
-  const provider = mapping.targets.main;
+  const provider = targets.main;
   let apiKey: string | undefined;
   try {
     apiKey = await ctx.modelRegistry.getApiKeyForProvider(provider.provider);
@@ -612,6 +675,8 @@ async function prepareScopeRegistration(
     count: models.length,
     mainAvailable,
     summaryAvailable,
+    targets,
+    warnings: resolution.warnings,
     concreteModels,
     targetAuth,
     providerConfig: {
@@ -624,6 +689,118 @@ async function prepareScopeRegistration(
       models,
     },
   };
+}
+
+/**
+ * Resolve each alias of a mapping to a concrete target. Fixed entries keep
+ * their configured model. Candidate-list entries use the preset's
+ * /scope-model pin when it is available, else their first candidate present
+ * in the registry, else any model of their first candidate's provider.
+ */
+function resolveTargets(
+  registry: any,
+  mapping: ScopeMapping,
+): { targets: Record<string, ModelRef>; warnings: string[] } {
+  const isServed = (ref: ModelRef) => Boolean(registry.find(ref.provider, ref.id));
+  const pin = scopeProcess.modelPins?.[mapping.preset];
+  const pinned = pin && isServed(pin) ? pin : undefined;
+
+  const targets: Record<string, ModelRef> = {};
+  const fallbacks = new Map<string, string[]>();
+  for (const [alias, configured] of Object.entries(mapping.targets)) {
+    const candidates = mapping.candidates[alias];
+    if (!candidates) {
+      targets[alias] = configured;
+      continue;
+    }
+    if (pinned) {
+      targets[alias] = pinned;
+      continue;
+    }
+
+    const listed = candidates.find(isServed);
+    if (listed) {
+      targets[alias] = listed;
+      continue;
+    }
+
+    // Unresolvable when the provider serves nothing: the first candidate
+    // stays as the target so the registration reports it as missing.
+    const fallback = registry
+      .getAll()
+      .find((model: any) => model.provider === candidates[0].provider);
+    if (!fallback) {
+      targets[alias] = candidates[0];
+      continue;
+    }
+    targets[alias] = { provider: fallback.provider, id: fallback.id };
+    const key = `${fallback.provider}/${fallback.id}`;
+    fallbacks.set(key, [...(fallbacks.get(key) ?? []), alias]);
+  }
+
+  const warnings: string[] = [];
+  const hasCandidates = Object.keys(mapping.candidates).length > 0;
+  if (pin && !pinned && hasCandidates) {
+    warnings.push(
+      `scope: pinned model ${pin.provider}/${pin.id} is not available; preset "${mapping.preset}" uses its model list (/scope-model to pick another)`,
+    );
+  }
+  if (fallbacks.size > 0) {
+    const used = [...fallbacks]
+      .map(([model, aliases]) => `${model} for ${aliases.join(", ")}`)
+      .join("; ");
+    warnings.push(
+      `scope: preset "${mapping.preset}" has none of its listed models available; using ${used}`,
+    );
+  }
+  for (const warning of warnings) debug(`resolveTargets: ${warning}`);
+
+  return { targets, warnings };
+}
+
+/**
+ * Re-fetch the model lists of the providers named by a mapping's candidate
+ * lists, bounded by a timeout. Failures keep the current registry contents.
+ */
+async function refreshCandidateProviders(
+  ctx: any,
+  mapping: ScopeMapping,
+): Promise<void> {
+  const providers = candidateProviders(mapping);
+  if (providers.length === 0) return;
+
+  const signal = AbortSignal.timeout(CANDIDATE_REFRESH_TIMEOUT_MS);
+  // The race bounds the wait even if a provider ignores the abort signal.
+  const timeout = new Promise<"timeout">((resolve) =>
+    signal.addEventListener("abort", () => resolve("timeout"), { once: true }),
+  );
+  try {
+    const result = await Promise.race([
+      ctx.modelRegistry.refresh({ providers, allowNetwork: true, force: true, signal }),
+      timeout,
+    ]);
+    if (result === "timeout") {
+      debug(`refreshCandidateProviders: ${providers.join(",")} timed out`);
+      return;
+    }
+    for (const [provider, error] of result?.errors ?? []) {
+      debug(`refreshCandidateProviders: ${provider} failed: ${error?.message ?? error}`);
+    }
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    debug(`refreshCandidateProviders: ${providers.join(",")} failed: ${detail}`);
+  }
+}
+
+/** Distinct providers named by a mapping's candidate lists, in config order. */
+function candidateProviders(mapping: ScopeMapping): string[] {
+  return [
+    ...new Set(
+      Object.values(mapping.candidates)
+        .flat()
+        .map((ref) => ref.provider),
+    ),
+  ];
 }
 
 /**
@@ -656,7 +833,8 @@ function commitScopeRegistration(
   pi.registerProvider("scoped", registration.providerConfig);
   state.preset = mapping.preset;
   state.entries = mapping.entries;
-  state.targets = mapping.targets;
+  state.targets = registration.targets ?? mapping.targets;
+  state.candidates = mapping.candidates;
   state.concreteModels = registration.concreteModels ?? {};
   state.targetAuth = registration.targetAuth ?? {};
 }
@@ -789,6 +967,7 @@ function snapshotScope(ctx: any): ScopeSnapshot {
     preset: state.preset,
     entries: { ...state.entries },
     targets: { ...state.targets },
+    candidates: { ...state.candidates },
     concreteModels: { ...state.concreteModels },
     targetAuth: { ...state.targetAuth },
     activePreset: scopeProcess.activePreset,
@@ -814,6 +993,7 @@ function snapshotScope(ctx: any): ScopeSnapshot {
 function disableScopeRewrites(): void {
   state.entries = {};
   state.targets = {};
+  state.candidates = {};
   state.concreteModels = {};
   state.targetAuth = {};
   scopeProcess.rewriteDisabled = true;
@@ -861,6 +1041,7 @@ function restoreScope(
   state.preset = snapshot.preset;
   state.entries = snapshot.entries;
   state.targets = snapshot.targets;
+  state.candidates = snapshot.candidates;
   state.concreteModels = snapshot.concreteModels;
   state.targetAuth = snapshot.targetAuth;
   scopeProcess.activePreset = snapshot.activePreset;
@@ -918,9 +1099,47 @@ function publishScopeNote(pi: any, text: string, error = false): void {
   pi.appendEntry("scoped", { text, error });
 }
 
+/** Publish a committed registration's resolution warnings as one-line notices. */
+function publishScopeWarnings(pi: any, registration: ScopeRegistration): void {
+  for (const warning of registration.warnings ?? []) publishScopeNote(pi, warning);
+}
+
 /** Store the selected preset without adding a visible transcript notice. */
 function persistScopePreset(pi: any, preset: string): void {
   pi.appendEntry(SCOPE_STATE_ENTRY, { preset });
+}
+
+/** Store every preset's /scope-model pin without a visible transcript notice. */
+function persistModelPins(pi: any, pins: Record<string, ModelRef>): void {
+  const serialized = Object.fromEntries(
+    Object.entries(pins).map(([preset, ref]) => [preset, `${ref.provider}/${ref.id}`]),
+  );
+  pi.appendEntry(SCOPE_MODEL_PINS_ENTRY, { pins: serialized });
+}
+
+/** The newest persisted /scope-model pins of a session, malformed pins dropped. */
+export function findSavedModelPins(
+  entries: readonly unknown[],
+): Record<string, ModelRef> | undefined {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index] as any;
+    const pins = entry?.data?.pins;
+    if (
+      entry?.type !== "custom" ||
+      entry.customType !== SCOPE_MODEL_PINS_ENTRY ||
+      !pins ||
+      typeof pins !== "object"
+    )
+      continue;
+
+    const restored: Record<string, ModelRef> = {};
+    for (const [preset, value] of Object.entries(pins)) {
+      const ref = typeof value === "string" ? parseModelRef(value) : undefined;
+      if (ref) restored[preset] = ref;
+    }
+    return restored;
+  }
+  return undefined;
 }
 
 /** Whether the session is the top-level one; sub-agent sessions carry a parent session file. */
@@ -976,6 +1195,7 @@ export default function scopeProvider(pi: any): void {
     return new Text(styled);
   });
   pi.registerEntryRenderer(SCOPE_STATE_ENTRY, () => new Text(""));
+  pi.registerEntryRenderer(SCOPE_MODEL_PINS_ENTRY, () => new Text(""));
 
   debug(
     `load: preset=${state.preset} activePreset=${scopeProcess.activePreset} rewrite=${process.env.PI_SCOPE_REWRITE !== "0"} log=${process.env.PI_SCOPE_LOG ?? "off"}`,
@@ -1022,10 +1242,18 @@ export default function scopeProvider(pi: any): void {
       scopeProcess.activePreset = restoredPreset;
     }
 
+    // Sub-agent sessions inherit the process-wide pins and the model lists
+    // the top-level session refreshed, so they resolve the same targets.
+    const topLevel = isTopLevelSession(ctx);
+    if (topLevel) {
+      const savedPins = findSavedModelPins(ctx.sessionManager.getEntries());
+      if (savedPins) scopeProcess.modelPins = savedPins;
+    }
+
     const registration =
       state.preset === NONE_SCOPE
         ? prepareNoneRegistration()
-        : await prepareScopeRegistration(ctx, state);
+        : await prepareScopeRegistration(ctx, state, topLevel);
     // Seed the followed model before mainTarget so the log line and the
     // notice below report the value this session will use.
     if (state.preset === NONE_SCOPE && isTopLevelSession(ctx)) {
@@ -1060,6 +1288,7 @@ export default function scopeProvider(pi: any): void {
     }
 
     commitScopeRegistration(pi, state, registration);
+    if (topLevel) publishScopeWarnings(pi, registration);
     if (!refreshMainIfScopedMain(pi, ctx, "session_start")) return;
     if (isTopLevelSession(ctx)) armScopePromptReinject();
     if (state.preset === NONE_SCOPE) {
@@ -1197,14 +1426,60 @@ export default function scopeProvider(pi: any): void {
     }
   });
 
+  /**
+   * Resolve, validate and commit a preset's scoped provider, then refresh
+   * scoped/main. Throws a user-facing message on failure; the caller rolls
+   * back from its snapshot.
+   */
+  const registerPreset = async (
+    name: string,
+    next: ScopeMapping,
+    ctx: any,
+    label: string,
+    refresh = true,
+  ): Promise<void> => {
+    const registration =
+      name === NONE_SCOPE
+        ? prepareNoneRegistration()
+        : await prepareScopeRegistration(ctx, next, refresh);
+
+    if (
+      name !== NONE_SCOPE &&
+      (registration.count === 0 ||
+        !registration.mainAvailable ||
+        !registration.summaryAvailable)
+    ) {
+      const available = availablePresets().join(", ");
+      const msg = registration.failure
+        ? `scope: ERROR — preset "${name}" ${registration.failure}; scoped provider registration was not changed. Check the provider credentials.`
+        : !registration.mainAvailable
+          ? `scope: ERROR — preset "${name}" has no resolvable scoped/main target; scoped/main requests will fail. Check the scopeProvider settings and models.`
+          : !registration.summaryAvailable
+            ? `scope: ERROR — preset "${name}" has no resolvable scoped/${SUMMARY_ALIAS} target; compaction and /tree branch summaries would be cancelled. Check the scopeProvider settings and models.`
+            : `scope: ERROR — preset "${name}" has no resolvable targets in the model registry (available presets: ${available}); scoped/* model requests will fail. Check the scopeProvider settings and models.`;
+      throw new Error(msg);
+    }
+
+    commitScopeRegistration(pi, next, registration);
+    if (!refreshMainIfScopedMain(pi, ctx, label, false)) {
+      throw new Error(
+        `scope: ERROR — preset "${name}" could not refresh the selected scoped/main entry; scoped/main requests will fail. Check the scopeProvider settings and models.`,
+      );
+    }
+    publishScopeWarnings(pi, registration);
+  };
+
+  const reportRewriteDisabled = (): void => {
+    publishScopeNote(
+      pi,
+      "scope: ERROR — scoped alias resolution is disabled because provider rollback failed. Restart the session before switching presets.",
+      true,
+    );
+  };
+
   const switchScope = async (name: string, ctx: any): Promise<void> => {
     if (scopeProcess.rewriteDisabled) {
-      publishScopeNote(
-        pi,
-        "scope: ERROR — scoped alias resolution is disabled because provider rollback failed. Restart the session before switching presets.",
-        true,
-      );
-
+      reportRewriteDisabled();
       return;
     }
 
@@ -1226,34 +1501,7 @@ export default function scopeProvider(pi: any): void {
     }
 
     try {
-      const registration =
-        name === NONE_SCOPE
-          ? prepareNoneRegistration()
-          : await prepareScopeRegistration(ctx, next);
-
-      if (
-        name !== NONE_SCOPE &&
-        (registration.count === 0 ||
-          !registration.mainAvailable ||
-          !registration.summaryAvailable)
-      ) {
-        const available = availablePresets().join(", ");
-        const msg = registration.failure
-          ? `scope: ERROR — preset "${name}" ${registration.failure}; scoped provider registration was not changed. Check the provider credentials.`
-          : !registration.mainAvailable
-            ? `scope: ERROR — preset "${name}" has no resolvable scoped/main target; scoped/main requests will fail. Check the scopeProvider settings and models.`
-            : !registration.summaryAvailable
-              ? `scope: ERROR — preset "${name}" has no resolvable scoped/${SUMMARY_ALIAS} target; compaction and /tree branch summaries would be cancelled. Check the scopeProvider settings and models.`
-              : `scope: ERROR — preset "${name}" has no resolvable targets in the model registry (available presets: ${available}); scoped/* model requests will fail. Check the scopeProvider settings and models.`;
-        throw new Error(msg);
-      }
-
-      commitScopeRegistration(pi, next, registration);
-      if (!refreshMainIfScopedMain(pi, ctx, `/scope ${name}`, false)) {
-        throw new Error(
-          `scope: ERROR — preset "${name}" could not refresh the selected scoped/main entry; scoped/main requests will fail. Check the scopeProvider settings and models.`,
-        );
-      }
+      await registerPreset(name, next, ctx, `/scope ${name}`);
 
       if (name === NONE_SCOPE)
         await establishFollowModel(pi, ctx, previous.concreteModels?.main);
@@ -1331,6 +1579,116 @@ export default function scopeProvider(pi: any): void {
       }
 
       await selectScope(ctx, name);
+    },
+  });
+
+  /** Pinnable choices: "auto", then every model served by the candidate providers. */
+  const modelSelectorItems = (registry: any): FuzzySelectorItem[] => {
+    const providers = new Set(candidateProviders(state));
+    const served = registry
+      ? registry.getAll().filter((model: any) => providers.has(model.provider))
+      : [];
+
+    return [
+      { value: AUTO_MODEL, label: AUTO_MODEL, description: "use the preset's model list" },
+      ...served.map((model: any) => ({
+        value: `${model.provider}/${model.id}`,
+        label: `${model.provider}/${model.id}`,
+        description: model.name,
+      })),
+    ];
+  };
+
+  /** Pin (or with "auto", unpin) the active preset's list entries to a served model. */
+  const pinModel = async (value: string, ctx: any): Promise<void> => {
+    const preset = state.preset;
+    const next = buildPreset(preset);
+    const ref = value === AUTO_MODEL ? undefined : parseModelRef(value);
+    if (!next || (value !== AUTO_MODEL && !ref)) {
+      publishScopeNote(pi, `scope model: cannot pin "${value}" on preset "${preset}"`, true);
+      return;
+    }
+
+    const previous = snapshotScope(ctx);
+    const previousPins = scopeProcess.modelPins;
+    const pins = { ...(previousPins ?? {}) };
+    if (ref) pins[preset] = ref;
+    else delete pins[preset];
+
+    scopeProcess.modelPins = pins;
+    try {
+      // The command handler refreshed the candidate providers already.
+      await registerPreset(preset, next, ctx, `/scope-model ${value}`, false);
+    } catch (error) {
+      scopeProcess.modelPins = previousPins;
+      const failure = error instanceof Error ? error.message : String(error);
+      const rollbackFailure = restoreScope(pi, ctx, previous);
+      const content = rollbackFailure
+        ? `scope: ERROR — pinning ${value} on preset "${preset}" failed: ${failure}; rollback failed: ${rollbackFailure}. Restart the session.`
+        : `${failure}\nscope: previous model selection of preset "${preset}" restored.`;
+      debug(`/scope-model ${value}: ${content}`);
+      publishScopeNote(pi, content, true);
+      return;
+    }
+
+    persistModelPins(pi, pins);
+    const main = state.targets.main;
+    publishScopeNote(
+      pi,
+      ref
+        ? `scope model: ${value} pinned for preset "${preset}"`
+        : `scope model: automatic for preset "${preset}" (scoped/main -> ${main.provider}/${main.id})`,
+    );
+  };
+
+  pi.registerCommand("scope-model", {
+    description:
+      "Pin the active preset's model lists to a served model with /scope-model, or /scope-model auto to unpin",
+    getArgumentCompletions: (prefix: string) => {
+      const matches = filterFuzzyItems(modelSelectorItems(scopeRegistry), prefix);
+      if (matches.length === 0) return null;
+
+      return matches.map(({ value, label, description }) => ({
+        value,
+        label: label ?? value,
+        description,
+      }));
+    },
+    handler: async (args: string, ctx: any) => {
+      if (scopeProcess.rewriteDisabled) {
+        reportRewriteDisabled();
+        return;
+      }
+      if (state.preset === NONE_SCOPE || Object.keys(state.candidates).length === 0) {
+        publishScopeNote(
+          pi,
+          `scope model: preset "${state.preset}" has no model list to pick from`,
+        );
+        return;
+      }
+
+      await refreshCandidateProviders(ctx, state);
+      const items = modelSelectorItems(ctx.modelRegistry);
+      const name = args.trim();
+      if (items.some((item) => item.value === name)) {
+        await pinModel(name, ctx);
+        return;
+      }
+
+      if (!ctx.hasUI) {
+        throw new Error(
+          `/scope-model requires interactive UI when no served model or "${AUTO_MODEL}" is provided`,
+        );
+      }
+
+      const pin = scopeProcess.modelPins?.[state.preset];
+      const selected = await selectFuzzyItem(ctx, "Select scope model:", items, {
+        initialSearchInput: name,
+        initialSelectedValue: pin ? `${pin.provider}/${pin.id}` : AUTO_MODEL,
+      });
+      if (selected === undefined) return;
+
+      await pinModel(selected, ctx);
     },
   });
 }
