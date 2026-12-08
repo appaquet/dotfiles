@@ -3,11 +3,12 @@
 // ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args];
 // a command "worktree" opens the worktree dialog instead.
 // AP's copy of Herdr's `menu`, opened by spaces-status: a space on a machine reached over ssh also
-// gets "Forward ports…" (command "forwards"), which opens the port-forward dialog.
+// gets "Forward ports…" (command "forwards"), which opens the port-forward dialog. Every space gets
+// "Add ticket…" / "Edit ticket…" (command "ticket"), which opens the ticket dialog.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, exec, hc } from "herdr";
+import { run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, exec, hc, shared } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -69,6 +70,7 @@ function items(p, git, ssh) {
         ...(git ? [["New worktree", "worktree", { space: tg.id, action: "new" }], ["Open worktree", "worktree", { space: tg.id, action: "open" }]] : []),
         ...(git === "linked" ? [["Remove worktree", "worktree", { space: tg.id, action: "remove" }]] : []),
         ...(ssh ? [["Forward ports…", "forwards", { space: tg.id }]] : []),
+        [shared("space.tickets")?.[tg.id] ? "Edit ticket…" : "Add ticket…", "ticket", { space: tg.id }],
         ["Close", "space.close", { id: tg.id }],
       ];
     default:
@@ -85,6 +87,7 @@ function items(p, git, ssh) {
 
 function menuIcon(command, args) {
   if (command === "forwards") return "mods/spaces-status/arrow-left-right.svg";
+  if (command === "ticket") return "mods/spaces-status/ticket.svg";
   const name = command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : "terminal";
   return `mods/workspace-chrome/${name}.svg`;
 }
@@ -171,6 +174,7 @@ export default class Menu extends View {
     if (!it) return;
     closeOverlay(props()?.overlay);
     if (it[1] === "forwards") openOverlay({ mod: "port-forward", kind: "dialog", modal: true, width: 380, height: 190, props: it[2] });
+    else if (it[1] === "ticket") openOverlay({ mod: "ticket", kind: "dialog", modal: true, width: 380, height: 190, props: it[2] });
     else if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
     else run(it[1], it[2]);
   }

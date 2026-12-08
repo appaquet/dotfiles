@@ -14,5 +14,6 @@
       checks.status-bar-clock-unit = import ./checks/status-bar-clock-unit.nix { inherit pkgs; };
       checks.status-bar-pace-unit = import ./checks/status-bar-pace-unit.nix { inherit pkgs; };
       checks.status-bar-sources-unit = import ./checks/status-bar-sources-unit.nix { inherit pkgs; };
+      checks.tickets-unit = import ./checks/tickets-unit.nix { inherit pkgs; };
     };
 }

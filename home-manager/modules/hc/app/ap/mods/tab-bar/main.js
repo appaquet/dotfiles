@@ -139,6 +139,13 @@ export default class Tabs extends View {
         .child(svg("mods/workspace-chrome/monitor.svg").size(14).text_color(t.accent))
         .child(showMe.length > 1 ? `Show-me (${showMe.length})` : "Show-me");
     };
+    const ticket = space && shared("space.tickets")?.[space.id];
+    const ticketButton = () => {
+      return h_flex().id("ticket").h(26).px(8).flex_none().items_center().rounded(6)
+        .bg(t.chrome).hover(s => s.bg(t.hover)).tooltip(ticket).on_mouse_down("left", stop)
+        .on_click(() => { exec("open", [ticket]).catch(() => {}); })
+        .child(svg("mods/spaces-status/ticket.svg").size(14).text_color(t.accent));
+    };
     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
@@ -151,6 +158,7 @@ export default class Tabs extends View {
       .when(Boolean(pr), el => el.child(prButton()))
       .when(Boolean(url), el => el.child(urlButton()))
       .when(showMe.length > 0, el => el.child(showMeButton()))
+      .when(Boolean(ticket), el => el.child(ticketButton()))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/tabs/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
         .child(button("close-window", w.platform === "windows" ? svg("mods/tabs/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));

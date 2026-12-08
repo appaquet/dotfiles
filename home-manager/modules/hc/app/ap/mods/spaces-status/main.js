@@ -16,6 +16,7 @@ import { readMachineOrder, resolveMachineOrder, moveMachine, trackMachinePress, 
 import { visibleNavOrder, step } from "./nav.js";
 import { spaceTerminals, spaceUrl, spaceShowMe, showMeTip } from "./show-me.js";
 import { FORWARDS_KEY, parseSpec, planForwards, forwardCommand, forwardTip } from "./forwards.js";
+import { TICKETS_KEY, staleTickets } from "./tickets.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -122,6 +123,7 @@ export default class Spaces extends View {
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => this.refreshMachines(cx));
     cx.timer.every(3000, (cx) => this.syncForwards(cx));
+    cx.timer.every(3000, () => this.forgetTickets());
     cx.timer.every(5000, (cx) => this.probeForwards(cx));
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
@@ -509,6 +511,19 @@ export default class Spaces extends View {
     });
   }
 
+  // Drops the saved tickets of closed spaces (see tickets.js); never while checked (no window).
+  forgetTickets() {
+    const saved = shared(TICKETS_KEY);
+    if (!saved || !window()) return;
+
+    const stale = staleTickets({ saved, spaces: spaces(), layouts: machines() });
+    if (!stale.length) return;
+
+    const next = { ...saved };
+    for (const space of stale) delete next[space];
+    setShared(TICKETS_KEY, next);
+  }
+
   // Which saved local ports accept a connection, for the forward icons: one `nc` loop per look.
   probeForwards(cx) {
     const ports = Object.values(shared(FORWARDS_KEY) ?? {}).flatMap((spec) => parseSpec(spec).forwards?.map((f) => String(f.local)) ?? []);
@@ -835,6 +850,24 @@ export default class Spaces extends View {
       .child(svg(`mods/${SELF}/globe.svg`).size(12).text_color(t.accent));
   }
 
+  // Click opens the space's ticket in the browser.
+  ticketIcon(w, ticket, t) {
+    return div()
+      .id(`ticket-${w.id}`)
+      .flex_none()
+      .p(2)
+      .rounded(4)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .tooltip(ticket)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        exec("open", [ticket]).catch(() => {});
+      })
+      .child(svg(`mods/${SELF}/ticket.svg`).size(12).text_color(t.accent));
+  }
+
   // Click opens the space's show-me server in the browser; right-click clears stale labels.
   showMeIcon(w, entries, t) {
     return div()
@@ -900,6 +933,7 @@ export default class Spaces extends View {
     const showMe = spaceShowMe(terms);
     const url = spaceUrl(terms);
     const forwards = (shared(FORWARDS_KEY) ?? {})[w.id];
+    const ticket = (shared(TICKETS_KEY) ?? {})[w.id];
     const colors = shared("space.colors") ?? {};
     const color = colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
@@ -953,6 +987,7 @@ export default class Spaces extends View {
           .child(div().flex_1())
           .when(Boolean(url), (el) => el.child(this.urlIcon(w, url, t)))
           .when(showMe.length > 0, (el) => el.child(this.showMeIcon(w, showMe, t)))
+          .when(Boolean(ticket), (el) => el.child(this.ticketIcon(w, ticket, t)))
           .when(Boolean(forwards), (el) => el.child(this.forwardIcon(w, forwards, t)))
           .when(Boolean(pr), (el) => el.child(this.prIcon(w, pr, t)))
           .when(Boolean(w.status), (el) => el.child(this.statusDot(w.status, t)))
