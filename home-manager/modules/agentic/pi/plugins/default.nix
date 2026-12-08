@@ -162,7 +162,7 @@ let
 
     # https://github.com/arhen/pi-extensions
     {
-      package = "npm:@arhen/pi-core-tps-stats@1.3.4";
+      package = "npm:@arhen/pi-core-tps-stats@1.3.5";
       settings = {
         tokenSpeed = {
           slidingWindow = 1000;
