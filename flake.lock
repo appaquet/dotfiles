@@ -455,11 +455,11 @@
         "sops-nix": "sops-nix"
       },
       "locked": {
-        "lastModified": 1795122376,
-        "narHash": "sha256-lm7PYh2xRsKaUTnY5wXoWr4Ebj5DUcDbcCEVAjuDL2U=",
+        "lastModified": 1796845863,
+        "narHash": "sha256-YoReBVsFCZkuS0pAkqYH9ymJRDw7XBNKaZUN6z+3QzQ=",
         "owner": "appaquet",
         "repo": "dotfiles-secrets",
-        "rev": "c3e43334ee583ec116e0f570dc6025053835a580",
+        "rev": "ad98c2b565283d891fbe32224627d01facd4f192",
         "type": "github"
       },
       "original": {
