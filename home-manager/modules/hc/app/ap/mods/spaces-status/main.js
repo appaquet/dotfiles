@@ -2,7 +2,7 @@
 // grouped by machine when more than one is known. At a row's end, the GitHub PR of
 // the jj bookmark its first terminal is on (shape for its state, color for its CI;
 // a click opens it) and the space's most urgent agent status. Click to switch,
-// right-click for its menu, drag to reorder.
+// right-click for its menu, drag to reorder. Switches to a space `jjwh` asks to show.
 
 import * as fs from "fs/promises";
 import { View, div, svg } from "gpui-kit";
@@ -17,6 +17,7 @@ import { visibleNavOrder, step } from "./nav.js";
 import { spaceTerminals, spaceUrl, spaceShowMe, showMeTip } from "./show-me.js";
 import { FORWARDS_KEY, parseSpec, planForwards, forwardCommand, forwardTip } from "./forwards.js";
 import { TICKETS_KEY, staleTickets } from "./tickets.js";
+import { SHOW_LABEL, spacesToShow } from "./show.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -120,10 +121,12 @@ export default class Spaces extends View {
     this.forwarding = false; // a forwards pass is running
     this.probing = false; // a forward port probe is running
     this.upPorts = new Set(); // local forward ports that accepted a connection at the last probe
+    this.shownAsks = new Set(); // addresses whose show ask was handled, until their label is gone
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => this.refreshMachines(cx));
     cx.timer.every(3000, (cx) => this.syncForwards(cx));
     cx.timer.every(3000, () => this.forgetTickets());
+    cx.timer.every(1000, () => this.showAsked());
     cx.timer.every(5000, (cx) => this.probeForwards(cx));
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
@@ -522,6 +525,26 @@ export default class Spaces extends View {
     const next = { ...saved };
     for (const space of stale) delete next[space];
     setShared(TICKETS_KEY, next);
+  }
+
+  // Switches to the space `jjwh` asked to show (see show.js), then removes the ask so it happens
+  // once. A handled ask is skipped until its label is gone, so a later ask on the same terminal
+  // still works; never while checked (no window).
+  showAsked() {
+    if (!window()) return;
+
+    const asks = spacesToShow({ terminals: terminals(), spaces: spaces() });
+    const pending = new Set(asks.map((ask) => ask.address));
+    for (const address of this.shownAsks) if (!pending.has(address)) this.shownAsks.delete(address);
+
+    const fresh = asks.filter((ask) => !this.shownAsks.has(ask.address));
+    if (!fresh.length) return;
+
+    run("space.select", { id: fresh[fresh.length - 1].space });
+    for (const { address } of fresh) {
+      this.shownAsks.add(address);
+      hc(["label", address, `${SHOW_LABEL}=`]);
+    }
   }
 
   // Which saved local ports accept a connection, for the forward icons: one `nc` loop per look.

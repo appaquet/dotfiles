@@ -131,36 +131,41 @@ reset_stubs
 ( cd "$repo" && jj-workspace-herdr brand-new ) >"$out/new.out" 2>"$out/new.err"; rc=$?
 assert_true "open: a new workspace succeeds" "$rc"
 assert_path "open: creates the jj workspace under .workspaces" present "$root/.workspaces/brand-new"
-assert_recorded "open: starts a terminal in the folder, labelled with its space and nothing else" \
-  "^hc\|run\|--bg\|--keep\|--no-parent\|--cwd\|[^|]*/\.workspaces/brand-new\|--label\|herdr\.space=sp[0-9a-f]{32}\$"
+assert_recorded "open: starts a terminal in the folder, labelled with its space and to be shown" \
+  "^hc\|run\|--bg\|--keep\|--no-parent\|--cwd\|[^|]*/\.workspaces/brand-new\|--label\|herdr\.space=sp[0-9a-f]{32}\|--label\|ap\.show=1\$"
 assert_not_recorded "open: never drives the Herdr window" "herdr-app"
 
 # --- an already-open workspace starts no second terminal ---------------------------
 ( cd "$repo" && jj-workspace-add focus-me ) >/dev/null 2>&1 \
   || { echo "FATAL: focus fixture setup failed" >&2; exit 1; }
 reset_stubs
-export STUB_HC_BY_SPACE='{"terminals":[{"address":"t9"}]}'
+export STUB_HC_BY_SPACE='{"terminals":[{"address":"t1"},{"address":"t9"}]}'
+export STUB_HC_GET_t9='{"labels":{"herdr.space":"sp9"}}'
 ( cd "$repo" && jj-workspace-herdr focus-me ) >/dev/null 2>"$out/labelled.err"; rc=$?
 assert_true "open: an already opened workspace succeeds" "$rc"
 assert_recorded "open: asks for the space's terminals by its derived id" \
   "^hc\|ls\|--json\|--label\|herdr\.space=sp[0-9a-f]{32}\$"
 assert_not_recorded "open: starts no second terminal for the same workspace" "hc|run"
 assert_contains "open: says the workspace is already open" "$out/labelled.err" "is already open"
+assert_recorded "open: asks the window to show the open space" "^hc\|label\|t9\|ap\.show=1$"
+assert_not_recorded "open: never asks through a background job without a space" "hc|label|t1|"
 
 # --- a terminal still at the workspace root counts as open -------------------------
 reset_stubs
 export STUB_HC_ALL="{\"terminals\":[{\"address\":\"t7\",\"cwd\":\"$root/.workspaces/focus-me/sub\"},{\"address\":\"t6\",\"cwd\":\"/elsewhere\"}]}"
+export STUB_HC_GET_t7='{"labels":{"herdr.space":"sp7"}}'
 ( cd "$repo" && jj-workspace-herdr focus-me ) >/dev/null 2>"$out/cwd.err"; rc=$?
 assert_true "open: a space left in the folder by someone else succeeds" "$rc"
 assert_not_recorded "open: starts no terminal when the folder already has one" "hc|run"
 assert_contains "open: reports that workspace as already open" "$out/cwd.err" "is already open"
+assert_recorded "open: shows the space through its terminal in the folder" "^hc\|label\|t7\|ap\.show=1$"
 
 # --- workspace names with spaces stay one argument ---------------------------------
 reset_stubs
 ( cd "$repo" && jj-workspace-herdr "ws spaced" ) >/dev/null 2>&1; rc=$?
 assert_true "open: a workspace name with a space succeeds" "$rc"
 assert_recorded "open: passes the folder with its space as one argument" \
-  "^hc\|run\|.*\|--cwd\|[^|]*/\.workspaces/ws spaced\|--label\|herdr\.space=sp[0-9a-f]{32}\$"
+  "^hc\|run\|.*\|--cwd\|[^|]*/\.workspaces/ws spaced\|--label\|herdr\.space=sp[0-9a-f]{32}\|"
 
 # --- an unreachable herdr-core refuses instead of starting a duplicate -------------
 reset_stubs
