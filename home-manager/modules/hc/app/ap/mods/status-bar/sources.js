@@ -8,10 +8,11 @@ export const SEPARATOR = "@@@";
 
 // What runs on another machine: prints every payload behind SEPARATOR, so one round trip carries them all and
 // nothing beyond `sh` and `cat` is needed there. The app home follows the same variable the app does, so a machine
-// that moves it keeps working. `-mtime -8` matches the local prune() horizon, so a machine whose app never runs
+// that moves it keeps working. Payloads come oldest first (`ls -tr`), which `windowsOf` relies on to break ties.
+// `-mtime -8` matches the local prune() horizon, so a machine whose app never runs
 // cannot grow the transfer.
 export const sourceCommand = `d=\${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/claude-usage/sessions
-for f in $(find "$d" -name '*.json' -mtime -8 2>/dev/null); do printf '\\n@@@\\n'; cat "$f"; done`;
+for f in $(find "$d" -name '*.json' -mtime -8 -exec ls -tr {} + 2>/dev/null); do printf '\\n@@@\\n'; cat "$f"; done`;
 
 // The scope a payload is attributed to when it carries no marker: the dump is shared by personal and scoped
 // instances, and an older payload predates the marker, so it is read as the personal account.
@@ -39,7 +40,8 @@ export function parseDump(text) {
   return payloads;
 }
 
-// Per scope, per window, the freshest report those payloads hold. Personal and scoped instances share the dump
+// Per scope, per window, the freshest report those payloads hold; payloads are expected oldest first, so on an equal
+// reset time the later one wins (a limit reset early keeps its reset time while usage drops). Personal and scoped instances share the dump
 // but must never overwrite each other's windows.
 export function windowsOf(payloads) {
   const windows = {};
@@ -52,7 +54,7 @@ export function windowsOf(payloads) {
 
       bucket ??= (windows[scope] ??= {});
       const entry = { used: window.used_percentage, resets: typeof window.resets_at === "number" ? window.resets_at : 0 };
-      if (fresher(entry, bucket[key])) bucket[key] = entry;
+      if (fresher(entry, bucket[key], true)) bucket[key] = entry;
     }
   }
   return windows;
@@ -74,7 +76,8 @@ export function mergeWindows(...maps) {
 }
 
 // Whether `a` is the fresher report, `b` being the one it is compared against (absent means any entry wins). The
-// latest window wins; inside one window usage only grows, so the greater value is the later report.
-function fresher(a, b) {
-  return !b || a.resets > b.resets || (a.resets === b.resets && a.used > b.used);
+// latest window wins. On an equal reset time, `aIsLater` says `a` is known to be the newer report; otherwise the
+// greater usage is assumed to be the later one.
+function fresher(a, b, aIsLater = false) {
+  return !b || a.resets > b.resets || (a.resets === b.resets && (aIsLater || a.used > b.used));
 }

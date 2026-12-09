@@ -193,6 +193,10 @@ export async function limits() {
   }
   const windows = {};
   const sessions = new Map();
+  // Oldest first, so on an equal reset time the newest payload wins: a limit reset early keeps its reset time.
+  const mtimes = new Map();
+  for (const name of names) mtimes.set(name, (await fs.stat(`${dir}/${name}`).catch(() => null))?.mtimeMs ?? 0);
+  names.sort((a, b) => mtimes.get(a) - mtimes.get(b));
   for (const name of names) {
     const p = parse(await readTextFile(`${dir}/${name}`).catch(() => null));
     if (!p) continue;
@@ -205,7 +209,7 @@ export async function limits() {
       bucket ??= (windows[scope] ??= {});
       const resets = typeof w.resets_at === "number" ? w.resets_at : 0;
       const best = bucket[key];
-      if (!best || resets > best.resets || (resets === best.resets && w.used_percentage > best.used)) {
+      if (!best || resets >= best.resets) {
         bucket[key] = { used: w.used_percentage, resets };
       }
     }

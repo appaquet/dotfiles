@@ -44,11 +44,17 @@ describe("parseDump", () => {
 });
 
 describe("windowsOf", () => {
-  test("takes the latest window, then the greater value inside it", () => {
+  test("takes the latest window, then the later payload inside it", () => {
     const windows = windowsOf([payload(9, 46), payload(15, 47), payload(12, 47, NEXT_5H)]);
 
     expect(windows.personal.five_hour).toEqual({ used: 12, resets: NEXT_5H });
     expect(windows.personal.seven_day).toEqual({ used: 47, resets: RESET_WEEK });
+  });
+
+  test("prefers the later payload over a greater value after an early reset", () => {
+    const windows = windowsOf([payload(15, 87), payload(12, 3)]);
+
+    expect(windows.personal.seven_day).toEqual({ used: 3, resets: RESET_WEEK });
   });
 
   test("attributes each payload to its scope instead of merging scopes", () => {
@@ -151,6 +157,23 @@ describe("sourceCommand", () => {
 
     expect(dump.exitCode).toBe(0);
     expect(parseDump(dump.out).map((p) => p.session_id)).toEqual([payload(9, 46).session_id]);
+  });
+
+  test("prints payloads oldest first", () => {
+    const home = mkdtempSync(join(tmpdir(), "sources-home-"));
+    const sessions = join(home, ".config/herdr-app/data/claude-usage/sessions");
+    mkdirSync(sessions, { recursive: true });
+    const now = Date.now() / 1000;
+    for (const [name, p, age] of [["a.json", payload(3, 3), 10], ["b.json", payload(87, 87), 100], ["c.json", payload(50, 50), 50]]) {
+      writeFileSync(join(sessions, name), JSON.stringify(p));
+      utimesSync(join(sessions, name), now - age, now - age);
+    }
+
+    const dump = shell(sourceCommand, { HOME: home, HERDR_APP_HOME: "" });
+
+    expect(parseDump(dump.out).map((p) => p.session_id)).toEqual(
+      [payload(87, 87), payload(50, 50), payload(3, 3)].map((p) => p.session_id),
+    );
   });
 
   test("follows HERDR_APP_HOME when the machine sets it", () => {
