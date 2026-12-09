@@ -17,6 +17,9 @@ const RESERVED_SEGMENT = "_show-me";
 const RESERVED_PREFIX = `/${RESERVED_SEGMENT}/`;
 const READER_ASSET = "docs.html";
 const TREE_ASSET = "tree";
+const CHANGES_ROUTE = "changes";
+const CHANGE_SCOPES = ["unreviewed", "working"] as const;
+const JJ_TIMEOUT_MS = 10_000;
 const MARKDOWN_EXTENSIONS = [".md", ".markdown"];
 const BASE_HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 
@@ -68,7 +71,7 @@ export function createRequestHandler(options: HandlerOptions) {
     if (decoded === null) return answer(isHead, textResponse("Bad request\n", 400));
 
     if (decoded === `/${RESERVED_SEGMENT}` || decoded.startsWith(RESERVED_PREFIX)) {
-      return answer(isHead, await handleReserved(decoded, assets, root, rootId, rootLabel));
+      return answer(isHead, await handleReserved(decoded, url, assets, root, rootId, rootLabel));
     }
 
     return answer(isHead, await handleSource(decoded, url, request.headers, root, assets));
@@ -100,6 +103,7 @@ export async function createShowMeServer(options: ServerOptions): Promise<ShowMe
 
 async function handleReserved(
   decoded: string,
+  url: URL,
   assets: AssetMap,
   root: string,
   rootId: string,
@@ -109,6 +113,7 @@ async function handleReserved(
   if (name === TREE_ASSET) {
     return jsonResponse({ root: { id: rootId, label: rootLabel }, paths: await discoverFiles(root) });
   }
+  if (name === CHANGES_ROUTE) return handleChanges(url.searchParams.get("scope"), root);
   if (name === "" || name.includes("/")) return textResponse("Not found\n", 404);
 
   const assetPath = assets[name];
@@ -220,7 +225,7 @@ async function resolveSource(root: string, decoded: string): Promise<Resolution>
 
 /** True when a directory entry cannot be addressed by a URL at all. */
 function isUnaddressableName(name: string): boolean {
-  return name.includes("\\");
+  return name.includes("\\") || /[\u0000-\u001f\u007f]/.test(name);
 }
 
 function isDeniedSegment(segment: string): boolean {
@@ -400,6 +405,157 @@ async function discoverFiles(root: string): Promise<string[]> {
       }
       if (dirent.isFile()) found.push(childRelative);
     }
+  }
+}
+
+// --- changes ---
+
+type ChangeScope = (typeof CHANGE_SCOPES)[number];
+type ChangeStatus = "added" | "modified" | "removed" | "renamed";
+type Change = { path: string; status: ChangeStatus; from?: string };
+
+/**
+ * Template printing one `status<TAB>source<TAB>target` line per changed file, paths relative
+ * to the working directory and JSON-escaped so a name can never hold a raw tab or newline.
+ */
+const DIFF_TEMPLATE =
+  'self.status() ++ "\t" ++ self.source().path().display().escape_json() ++ "\t" ++ self.target().path().display().escape_json() ++ "\n"';
+
+/**
+ * Answers with the files changed in the jj repository holding the root, limited to
+ * the root and to paths the access policy allows. Reads with `--ignore-working-copy`
+ * so serving never creates repository operations.
+ */
+async function handleChanges(scope: string | null, root: string): Promise<Response> {
+  if (!isChangeScope(scope)) {
+    return textResponse(`Unknown scope '${scope ?? ""}'; expected one of ${CHANGE_SCOPES.join(", ")}\n`, 400);
+  }
+
+  try {
+    const repository = await runJj(root, ["--ignore-working-copy", "workspace", "root"]);
+    if (repository.code !== 0) {
+      if (repository.stderr.includes("There is no jj repo")) return jsonResponse({ available: false });
+      throw new Error(repository.stderr.trim());
+    }
+
+    let base: string | null = null;
+    let diffArguments = ["-r", "@"];
+    if (scope === "unreviewed") {
+      const found = await runCommand("jj-unreviewed-base", [], root);
+      if (found.code !== 0) throw new Error(`jj-unreviewed-base failed: ${found.stderr.trim()}`);
+      base = found.stdout.trim() || null;
+      if (base === null) return jsonResponse({ available: true, scope, base, files: [] });
+      diffArguments = ["--from", base, "--to", "@"];
+    }
+
+    const diff = await runJj(root, ["--ignore-working-copy", "diff", ...diffArguments, "-T", DIFF_TEMPLATE, "."]);
+    if (diff.code !== 0) throw new Error(diff.stderr.trim());
+
+    return jsonResponse({ available: true, scope, base, files: parseChanges(diff.stdout) });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return textResponse(`Could not read the ${scope} changes: ${reason}\n`, 500);
+  }
+}
+
+function isChangeScope(scope: string | null): scope is ChangeScope {
+  return CHANGE_SCOPES.some((known) => known === scope);
+}
+
+/** Turns the diff template output into changes the access policy allows, sorted by path. */
+function parseChanges(output: string): Change[] {
+  const changes: Change[] = [];
+
+  for (const line of output.split("\n")) {
+    const fields = line.split("\t");
+    if (fields.length !== 3) continue;
+
+    const status = fields[0];
+    let source: string;
+    let target: string;
+    try {
+      source = JSON.parse(fields[1]);
+      target = JSON.parse(fields[2]);
+    } catch {
+      continue;
+    }
+
+    // A removed file has no target; a copy is a new file as far as the reader is concerned.
+    const file = status === "removed" ? source : target;
+    if (status === "renamed" && !isAllowedChangePath(target)) {
+      // Moved into a denied tree: from the reader's side the source is gone.
+      if (isAllowedChangePath(source)) changes.push({ path: source, status: "removed" });
+      continue;
+    }
+    if (!isAllowedChangePath(file)) continue;
+
+    if (status === "renamed") {
+      // A source outside the folder or in a denied tree is never named.
+      if (isAllowedChangePath(source)) changes.push({ path: target, status: "renamed", from: source });
+      else changes.push({ path: target, status: "added" });
+    } else if (status === "added" || status === "copied") {
+      changes.push({ path: target, status: "added" });
+    } else if (status === "modified" || status === "removed") {
+      changes.push({ path: file, status });
+    }
+  }
+
+  return changes.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+}
+
+/** True for a path relative to the root whose every segment passes the access policy. */
+function isAllowedChangePath(relative: string): boolean {
+  if (relative === "" || path.isAbsolute(relative)) return false;
+  const segments = relative.split("/");
+  return !segments.some((segment) => segment === ".." || isDeniedSegment(segment) || isUnaddressableName(segment));
+}
+
+type CommandResult = { code: number; stdout: string; stderr: string };
+
+function runJj(cwd: string, args: string[]): Promise<CommandResult> {
+  return runCommand("jj", ["--color=never", ...args], cwd);
+}
+
+/**
+ * Runs a command without a shell, with an argument list and no input. It runs in its own
+ * process group so a timeout kills grandchildren too, and it rejects at the timeout even if
+ * a stray descendant still holds an output pipe open.
+ */
+export async function runCommand(
+  command: string,
+  args: string[],
+  cwd: string,
+  timeoutMs: number = JJ_TIMEOUT_MS,
+): Promise<CommandResult> {
+  const child = Bun.spawn([command, ...args], {
+    cwd,
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+    detached: true,
+  });
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        child.kill("SIGKILL");
+      }
+      reject(new Error(`${command} timed out after ${timeoutMs / 1000}s`));
+    }, timeoutMs);
+  });
+
+  try {
+    const finished = Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]).then(([stdout, stderr, code]) => ({ code, stdout, stderr }));
+    return await Promise.race([finished, timeout]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

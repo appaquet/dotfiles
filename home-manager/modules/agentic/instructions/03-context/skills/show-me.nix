@@ -64,6 +64,7 @@
         ## Browse the served root
 
         * The server picks the mode from the URL and the request: `/` and directory URLs are generated indexes, a browser opening any file URL gets the reader (a viewer for that file type, a left-hand tree of every file, and shared comments on Markdown), and `?raw=1` or any non-page request such as `curl` gets the file unchanged.
+        * To show the user what changed in a repository, serve the repository root: the reader's tree then marks the changed files.
         * Open the reader by linking the file's real URL. There is no mode switch, manifest, or preparation step.
         * Read `docs-viewer.md` in this skill's directory before relying on reader behavior, link handling, or comment scope.
 

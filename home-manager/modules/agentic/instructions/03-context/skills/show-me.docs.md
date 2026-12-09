@@ -19,6 +19,13 @@
 * Hidden and dependency trees such as `.git`, `.env*`, and `node_modules` are excluded, as are `secrets`, `credentials`, and `keys` directories.
 * Refreshing reflects edits and newly added or removed files. There is no manifest to rebuild and no push update.
 
+### Changed files
+
+* When the serving root is inside a `jj` repository, the tree marks each changed file with a letter (A added, M modified, D removed, R renamed) and marks folders holding changes. Outside a `jj` repository there are no marks and no filter.
+* "Changed only" limits the tree to changed files. Removed files are listed but cannot be opened; a renamed file shows its previous path on hover.
+* The set selector picks the changes shown: Unreviewed (default, agent work not yet reviewed) or Working copy. Paths in hidden or denied folders never appear.
+* Changes reflect the last `jj` command: the server never snapshots the working copy, so a file edited since then is missing until some `jj` command runs (`jj status` is enough). Use the refresh control afterwards.
+
 ### Links and comments
 
 * File URLs are real URLs. Links to other files beneath the root open in the reader, including links clicked inside a framed HTML artifact; directory links and `?raw=1` links leave it. Heading fragments behave normally.

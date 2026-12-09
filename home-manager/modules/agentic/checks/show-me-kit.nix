@@ -1,10 +1,15 @@
 { pkgs }:
 
 # Regression tests for the shared feedback component. The suite imports the module
-# directly, so it needs neither a browser nor the packaged skill tree.
+# directly, so it needs neither a browser nor the packaged skill tree. The server tests
+# build jj fixture repositories, so jj and the jj-utils commands are on PATH.
 pkgs.runCommand "show-me-kit-check"
   {
-    nativeBuildInputs = [ pkgs.bun ];
+    nativeBuildInputs = [
+      pkgs.bun
+      pkgs.jujutsu
+      (import ../../git/jj-utils.nix { inherit pkgs; })
+    ];
   }
   ''
     set -eu
@@ -17,6 +22,8 @@ pkgs.runCommand "show-me-kit-check"
     cp ${../tools/show-me/show-me-docs-width.test.mjs} suite/show-me-docs-width.test.mjs
     cp ${../tools/show-me/show-me-docs-tree.js} suite/show-me-docs-tree.js
     cp ${../tools/show-me/show-me-docs-tree.test.mjs} suite/show-me-docs-tree.test.mjs
+    cp ${../tools/show-me/show-me-docs-changes.js} suite/show-me-docs-changes.js
+    cp ${../tools/show-me/show-me-docs-changes.test.mjs} suite/show-me-docs-changes.test.mjs
     cp ${../tools/show-me/show-me-docs-kind.js} suite/show-me-docs-kind.js
     cp ${../tools/show-me/show-me-docs-kind.test.mjs} suite/show-me-docs-kind.test.mjs
     cp ${../tools/show-me/show-me-serve.ts} suite/show-me-serve.ts

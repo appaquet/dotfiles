@@ -9,15 +9,32 @@ import { mountDiagrams } from "/_show-me/diagrams.js";
 import { mountFeedback } from "/_show-me/feedback.js";
 import { clampPanelWidth, loadPanelWidth, savePanelWidth } from "/_show-me/docs-width.js";
 import { folderAncestors, loadOpenFolders, saveOpenFolders } from "/_show-me/docs-tree.js";
+import {
+  SCOPES,
+  changeLabel,
+  changesByPath,
+  folderChangeCounts,
+  loadChangePrefs,
+  saveChangePrefs,
+  statusMark,
+  visiblePaths,
+} from "/_show-me/docs-changes.js";
 import { TEXT_SIZE_LIMIT, fileKind, kindMarker, looksLikeText } from "/_show-me/docs-kind.js";
 
 const RESERVED_PREFIX = "/_show-me/";
 const TREE_ENDPOINT = "/_show-me/tree";
+const CHANGES_ENDPOINT = "/_show-me/changes";
 const HEADING_PATTERN = /^H[1-6]$/;
 const HEADING_SELECTOR = "h1, h2, h3, h4, h5, h6";
 
 const els = {
   nav: document.querySelector(".smd-nav"),
+  tree: document.querySelector(".smd-tree"),
+  changes: document.querySelector(".smd-changes"),
+  changesToggle: document.querySelector(".smd-changes-toggle"),
+  changesScope: document.querySelector(".smd-changes-scope"),
+  changesRefresh: document.querySelector(".smd-changes-refresh"),
+  changesError: document.querySelector(".smd-changes-error"),
   navToggle: document.querySelector(".smd-navtoggle"),
   outline: document.querySelector(".smd-outline"),
   outlineList: document.querySelector(".smd-outline-list"),
@@ -47,6 +64,10 @@ const reader = {
   abort: null,
   feedback: null,
   openFolders: new Set(),
+  // Changed files of the selected set; `available` is false outside a jj repository.
+  changes: { available: false, files: [], error: "" },
+  changePrefs: { changedOnly: false, scope: "unreviewed" },
+  changesToken: 0,
   reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
 };
 
@@ -78,6 +99,8 @@ async function start() {
   }
   els.title.textContent = reader.root.label;
   reader.openFolders = loadOpenFolders(reader.root.id);
+  reader.changePrefs = loadChangePrefs(reader.root.id);
+  initChangesToolbar();
   reader.feedback = mountFeedback({
     root: () => els.doc,
     artifact: reader.root.id,
@@ -108,6 +131,7 @@ async function start() {
   window.addEventListener("hashchange", () => scrollToFragment(location.hash));
   document.addEventListener("click", interceptDocumentLink);
   initPanelResize();
+  loadChanges();
   await showDocument(location.pathname + location.search + location.hash, { push: false });
 }
 
@@ -539,8 +563,14 @@ function renderInfo(content, url) {
 // --- file tree ---
 
 function renderTree() {
+  const { files } = reader.changes;
+  const changed = changesByPath(files);
+  const filtered = isFiltering();
+  const paths = filtered ? visiblePaths(reader.paths, files, true) : reader.paths;
+  const view = { changed, folderCounts: folderChangeCounts(files), filtered };
+
   const tree = { folders: new Map(), files: [] };
-  for (const documentPath of reader.paths) {
+  for (const documentPath of paths) {
     const parts = documentPath.split("/");
     let node = tree;
     for (const part of parts.slice(0, -1)) {
@@ -551,18 +581,18 @@ function renderTree() {
   }
 
   syncOpenFolders();
-  els.nav.replaceChildren();
-  if (reader.paths.length === 0) {
+  els.tree.replaceChildren();
+  if (paths.length === 0) {
     const empty = document.createElement("p");
     empty.className = "smd-nav-empty";
-    empty.textContent = "No files found.";
-    els.nav.append(empty);
+    empty.textContent = filtered ? "No changed files." : "No files found.";
+    els.tree.append(empty);
     return;
   }
-  els.nav.append(renderTreeLevel(tree, ""));
+  els.tree.append(renderTreeLevel(tree, "", view));
 }
 
-function renderTreeLevel(node, prefix) {
+function renderTreeLevel(node, prefix, view) {
   const list = document.createElement("ul");
 
   for (const [name, child] of [...node.folders].sort(([left], [right]) => (left < right ? -1 : 1))) {
@@ -570,18 +600,33 @@ function renderTreeLevel(node, prefix) {
     const item = document.createElement("li");
     const details = document.createElement("details");
     details.dataset.folder = folderPath;
-    details.open = reader.openFolders.has(folderPath);
+    // The filtered view opens every folder, since it only holds changed files.
+    details.open = view.filtered || reader.openFolders.has(folderPath);
     const summary = document.createElement("summary");
     summary.textContent = `${name}/`;
-    details.append(summary, renderTreeLevel(child, folderPath));
+    const count = view.folderCounts.get(folderPath);
+    if (count) {
+      const dot = document.createElement("span");
+      dot.className = "smd-folder-mark";
+      const text = `${count} changed ${count === 1 ? "file" : "files"}`;
+      dot.title = text;
+      dot.setAttribute("role", "img");
+      dot.setAttribute("aria-label", text);
+      summary.append(dot);
+    }
+    details.append(summary, renderTreeLevel(child, folderPath, view));
     item.append(details);
     list.append(item);
   }
 
   for (const file of [...node.files].sort((left, right) => (left.name < right.name ? -1 : 1))) {
     const item = document.createElement("li");
-    const link = document.createElement("a");
-    link.href = `/${file.path.split("/").map(encodeURIComponent).join("/")}`;
+    const change = view.changed.get(file.path);
+    // A removed file has no content to open.
+    const removed = change?.status === "removed";
+    const link = document.createElement(removed ? "span" : "a");
+    if (removed) link.className = "smd-removed";
+    else link.href = `/${file.path.split("/").map(encodeURIComponent).join("/")}`;
     const marker = document.createElement("span");
     marker.className = "smd-kind";
     marker.setAttribute("aria-hidden", "true");
@@ -590,6 +635,17 @@ function renderTreeLevel(node, prefix) {
     name.className = "smd-file-name";
     name.textContent = file.name;
     link.append(marker, name);
+    if (change) {
+      const { letter } = statusMark(change.status);
+      const mark = document.createElement("span");
+      mark.className = "smd-status";
+      mark.dataset.status = change.status;
+      mark.textContent = letter;
+      mark.setAttribute("role", "img");
+      mark.setAttribute("aria-label", changeLabel(change));
+      link.title = changeLabel(change);
+      link.append(mark);
+    }
     if (file.path === reader.currentPath) link.setAttribute("aria-current", "page");
     item.append(link);
     list.append(item);
@@ -611,10 +667,68 @@ function syncOpenFolders() {
 function rememberFolderToggle(event) {
   const folder = event.target.dataset?.folder;
   if (folder === undefined) return;
+  // The filtered view opens folders on its own, which is not the reader's choice.
+  if (isFiltering()) return;
 
   if (event.target.open) reader.openFolders.add(folder);
   else reader.openFolders.delete(folder);
   saveOpenFolders(reader.root.id, reader.openFolders);
+}
+
+// --- changed files ---
+
+function initChangesToolbar() {
+  for (const scope of SCOPES) els.changesScope.add(new Option(scope.label, scope.id));
+  els.changesToggle.setAttribute("aria-pressed", String(reader.changePrefs.changedOnly));
+  els.changesScope.value = reader.changePrefs.scope;
+
+  els.changesToggle.addEventListener("click", () => {
+    reader.changePrefs.changedOnly = !reader.changePrefs.changedOnly;
+    els.changesToggle.setAttribute("aria-pressed", String(reader.changePrefs.changedOnly));
+    saveChangePrefs(reader.root.id, reader.changePrefs);
+    renderTree();
+  });
+  els.changesScope.addEventListener("change", () => {
+    reader.changePrefs.scope = els.changesScope.value;
+    saveChangePrefs(reader.root.id, reader.changePrefs);
+    loadChanges();
+  });
+  els.changesRefresh.addEventListener("click", loadChanges);
+}
+
+/** Whether the tree is limited to changed files: the toggle is on and the changes were read. */
+function isFiltering() {
+  const { available, error } = reader.changes;
+  return reader.changePrefs.changedOnly && available && error === "";
+}
+
+/** Fetches the changes of the selected set and redraws the toolbar and tree. */
+async function loadChanges() {
+  const token = ++reader.changesToken;
+  const result = await fetchChanges(reader.changePrefs.scope);
+  if (token !== reader.changesToken) return;
+
+  reader.changes = result.ok
+    ? { available: result.available, files: result.files, error: "" }
+    : { available: true, files: [], error: result.error };
+  els.changes.hidden = !reader.changes.available;
+  els.changesError.hidden = reader.changes.error === "";
+  els.changesError.textContent = reader.changes.error;
+  // Only a successful read of changes limits the tree to them.
+  renderTree();
+}
+
+async function fetchChanges(scope) {
+  try {
+    const response = await fetch(`${CHANGES_ENDPOINT}?scope=${encodeURIComponent(scope)}`, { cache: "no-store" });
+    if (!response.ok) return { ok: false, error: "Changes could not be loaded. Refresh to try again." };
+    const body = await response.json();
+    if (!body.available) return { ok: true, available: false, files: [] };
+    if (!Array.isArray(body.files)) throw new Error("malformed");
+    return { ok: true, available: true, files: body.files };
+  } catch {
+    return { ok: false, error: "Changes could not be loaded. Refresh to try again." };
+  }
 }
 
 function toggleNavigation() {

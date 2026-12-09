@@ -1,6 +1,8 @@
 { pkgs }:
 
 let
+  jjUtils = import ../../../git/jj-utils.nix { inherit pkgs; };
+
   # Reader shell and shared feedback assets are immutable runtime data served
   # under the server's reserved namespace, never regenerated per review.
   assets = pkgs.runCommand "show-me-assets" { } ''
@@ -9,6 +11,7 @@ let
     cp ${./show-me-docs.js} $out/docs.js
     cp ${./show-me-docs-width.js} $out/docs-width.js
     cp ${./show-me-docs-tree.js} $out/docs-tree.js
+    cp ${./show-me-docs-changes.js} $out/docs-changes.js
     cp ${./show-me-docs-kind.js} $out/docs-kind.js
     cp ${./show-me-docs.css} $out/docs.css
     cp ${./show-me-feedback.js} $out/feedback.js
@@ -26,7 +29,10 @@ pkgs.writeShellApplication {
     bun
     coreutils
     gnugrep
+    gnused
     cloudflared
+    jujutsu
+    jjUtils
   ];
 
   text = ''

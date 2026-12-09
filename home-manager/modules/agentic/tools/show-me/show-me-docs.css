@@ -15,6 +15,8 @@
   --smd-accent: #2dd4bf;
   --smd-amber: #fbbf24;
   --smd-red: #fb7185;
+  --smd-green: #4ade80;
+  --smd-blue: #60a5fa;
   --smd-focus: rgba(45, 212, 191, 0.8);
   --smd-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --smd-mono: ui-monospace, "SFMono-Regular", "Cascadia Code", Menlo, monospace;
@@ -270,6 +272,112 @@ body:has(.smfb-drawer.smfb-open) :is(.smd-outline-frame, .smd-outlinetoggle) {
   margin: 0.4rem 0.5rem;
   color: var(--smd-faint);
   font-size: 0.82rem;
+}
+
+/* changed files: toolbar above the tree, status marks on files and folders */
+
+.smd-changes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.3rem;
+  margin: 0 0.5rem 0.6rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--smd-border);
+  font-size: 0.8rem;
+  color: var(--smd-muted);
+}
+
+.smd-changes[hidden] {
+  display: none;
+}
+
+.smd-changes-scope {
+  min-width: 0;
+  border: 1px solid var(--smd-border);
+  border-radius: 0.4rem;
+  background: var(--smd-surface);
+  padding: 0.25rem 0.4rem;
+  font: inherit;
+  color: inherit;
+}
+
+.smd-changes-toggle,
+.smd-changes-refresh {
+  padding: 0.15rem 0.5rem;
+}
+
+.smd-changes-toggle {
+  display: inline-flex;
+  align-items: center;
+  align-self: stretch;
+  padding-inline: 0.4rem;
+}
+
+.smd-changes-toggle svg {
+  width: 0.85rem;
+  height: 0.85rem;
+}
+
+.smd-changes-toggle[aria-pressed="true"] {
+  border-color: var(--smd-accent);
+  background: rgba(45, 212, 191, 0.12);
+  color: var(--smd-accent);
+}
+
+.smd-changes-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--smd-red);
+}
+
+.smd-status {
+  flex: none;
+  margin-left: auto;
+  padding-left: 0.4rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.smd-status[data-status="added"] {
+  color: var(--smd-green);
+}
+
+.smd-status[data-status="modified"] {
+  color: var(--smd-amber);
+}
+
+.smd-status[data-status="removed"] {
+  color: var(--smd-red);
+}
+
+.smd-status[data-status="renamed"] {
+  color: var(--smd-blue);
+}
+
+.smd-folder-mark {
+  width: 0.4rem;
+  height: 0.4rem;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--smd-amber);
+  opacity: 0.8;
+}
+
+/* A removed file is listed but has nothing to open. */
+.smd-removed {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  padding: 0.22rem 0.5rem;
+  color: var(--smd-faint);
+  font-family: var(--smd-mono);
+  font-size: 0.8rem;
+  cursor: default;
+}
+
+.smd-removed .smd-file-name {
+  text-decoration: line-through;
 }
 
 /* main pane */

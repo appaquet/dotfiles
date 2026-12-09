@@ -65,6 +65,7 @@ pkgs.runCommand "show-me-serve-check"
       pkgs.coreutils
       pkgs.curl
       pkgs.gnugrep
+      pkgs.jujutsu
       pkgs.unixtools.ps
     ];
   }
@@ -76,6 +77,17 @@ pkgs.runCommand "show-me-serve-check"
     printf 'show-me-serve-check-payload\n' >"$served/hello.txt"
     printf '# Notes\n\nCheck document.\n' >"$served/docs/notes.md"
     printf '<h1>artifact</h1>\n' >"$served/artifact.html"
+
+    # A jj fixture with one unreviewed change; the build jj is only used to create it,
+    # so the served command is started without jj on PATH and must bring its own jj and jj-unreviewed-base.
+    export HOME="$TMPDIR/home" JJ_USER="Check" JJ_EMAIL="check@example.com"
+    mkdir -p "$HOME"
+    jj_repo="$TMPDIR/jj-repo"
+    mkdir -p "$jj_repo"
+    printf 'base\n' >"$jj_repo/base.txt"
+    ( cd "$jj_repo" && jj git init . && jj commit -m base ) >/dev/null 2>&1
+    printf 'agent\n' >"$jj_repo/agent.txt"
+    ( cd "$jj_repo" && jj describe -m 'unreviewed: agent work' ) >/dev/null 2>&1
 
     fail() {
       echo "$1" >&2
@@ -123,7 +135,8 @@ pkgs.runCommand "show-me-serve-check"
     grep -q -- '--port <port>  serve on this port' "$TMPDIR/help.log" || fail "The help output does not document --port."
     grep -q 'document reader' "$TMPDIR/help.log" || fail "The help output does not document the automatic modes."
     grep -q 'Serving' "$TMPDIR/help.log" && fail "The help path started serving."
-    "${testShowMeServe}/bin/show-me-serve" -h | grep -q 'Usage: show-me-serve' || fail "The short help flag did not print the usage line."
+    "${testShowMeServe}/bin/show-me-serve" -h >"$TMPDIR/short-help.log" 2>&1
+    grep -q 'Usage: show-me-serve' "$TMPDIR/short-help.log" || fail "The short help flag did not print the usage line."
 
     if process_is_running 'show-me-serve.ts'; then
       fail "The help path left a server process behind."
@@ -239,6 +252,28 @@ pkgs.runCommand "show-me-serve-check"
       expect_contains "$tree" '"hello.txt"' "The file tree is missing hello.txt."
 
       # The packaged feedback asset is reachable under the reserved namespace.
+      # The changes route runs the packaged jj and jj-unreviewed-base; outside a repository it reports none.
+      [ "$(curl -fsS "$base/_show-me/changes?scope=working")" = '{"available":false}' ] || fail "A folder outside jj did not report no repository."
+
+      if [ "$mode" = "private" ]; then
+        # An empty PATH leaves only what the packaged command brings itself.
+        env PATH="" ${testShowMeServe}/bin/show-me-serve --port "$((port + 1))" "$jj_repo" >"$TMPDIR/jj-serve.log" 2>&1 &
+        jj_pid=$!
+
+        for _ in $(seq 1 60); do
+          if (exec 3<>"/dev/tcp/127.0.0.1/$((port + 1))") 2>/dev/null; then
+            break
+          fi
+
+          sleep 0.5
+        done
+
+        changes=$(curl -fsS "http://127.0.0.1:$((port + 1))/_show-me/changes?scope=unreviewed") || fail "The changes route failed in a jj repository: $(cat "$TMPDIR/jj-serve.log")"
+        kill -TERM "$jj_pid"
+        wait "$jj_pid" 2>/dev/null || true
+        expect_contains "$changes" '"files":\[{"path":"agent.txt","status":"added"}\]' "The packaged changes route did not report the unreviewed file: $changes"
+      fi
+
       expect_served "$base/_show-me/feedback.js" 'mountFeedback' "The shared feedback asset was not served."
       expect_served "$base/_show-me/feedback-auto.js" 'data-target-id' "The one-line feedback entry was not served."
       expect_served "$base/_show-me/docs-kind.js" 'fileKind' "The reader's file kind module was not served."

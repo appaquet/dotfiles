@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { createShowMeServer, type AssetMap } from "./show-me-serve.ts";
+import { createShowMeServer, runCommand, type AssetMap } from "./show-me-serve.ts";
 
 const READER_SHELL = "<!doctype html><title>reader shell</title>";
 const PNG_BYTES = Buffer.from(
@@ -399,6 +399,153 @@ describe("docs tree", () => {
   });
 });
 
+describe("changes", () => {
+  test("report the unreviewed stack and the working copy with their statuses", async () => {
+    const repo = await makeRepository();
+    const server = await start(repo);
+
+    const unreviewed = await (await server.get("/_show-me/changes?scope=unreviewed")).json();
+    expect(unreviewed.available).toBe(true);
+    expect(unreviewed.scope).toBe("unreviewed");
+    expect(unreviewed.base).toMatch(/^[0-9a-f]{40}$/);
+    expect(unreviewed.files).toEqual([
+      { path: "added.txt", status: "added" },
+      { path: "edit.txt", status: "modified" },
+      { path: "gone.txt", status: "removed" },
+      { path: "hide-me.txt", status: "removed" },
+      { path: "renamed.txt", status: "renamed", from: "old.txt" },
+      { path: "sub/inner-added.txt", status: "added" },
+      { path: "sub/moved-in.txt", status: "renamed", from: "outside-old.txt" },
+      { path: "wip.txt", status: "added" },
+    ]);
+
+    const working = await (await server.get("/_show-me/changes?scope=working")).json();
+    expect(working).toEqual({
+      available: true,
+      scope: "working",
+      base: null,
+      files: [{ path: "wip.txt", status: "added" }],
+    });
+  });
+
+  test("hide changes under hidden and protected folders", async () => {
+    const repo = await makeRepository();
+    const server = await start(repo);
+
+    const body = await (await server.get("/_show-me/changes?scope=unreviewed")).json();
+
+    const text = JSON.stringify(body);
+    expect(text).not.toContain(".hidden");
+    expect(text).not.toContain("secrets");
+    expect(text).not.toContain("hidden-note");
+
+    // Moving a file into a hidden folder shows as the file being gone, without naming the folder.
+    expect(body.files).toContainEqual({ path: "hide-me.txt", status: "removed" });
+  });
+
+  test("never leak a name fragment from a name holding control characters", async () => {
+    const repo = await makeRepository();
+    await mkdir(path.join(repo, "secrets"), { recursive: true });
+    await writeFile(path.join(repo, "secrets", "api\tprod-key.txt"), "x\n");
+    await writeFile(path.join(repo, "secrets", "api\nadded\tfake\tfake"), "x\n");
+    await mkdir(path.join(repo, "docs"), { recursive: true });
+    await writeFile(path.join(repo, "docs", "tab\tname.txt"), "x\n");
+    await jj(repo, "status");
+    const server = await start(repo);
+
+    const body = await (await server.get("/_show-me/changes?scope=working")).json();
+
+    expect(body.files).toEqual([{ path: "wip.txt", status: "added" }]);
+  });
+
+  test("report root-relative paths and nothing outside a served subfolder", async () => {
+    const repo = await makeRepository();
+    const server = await start(path.join(repo, "sub"));
+
+    const body = await (await server.get("/_show-me/changes?scope=unreviewed")).json();
+
+    // A rename whose source lies outside the folder is reported as added, without its source.
+    expect(body.files).toEqual([
+      { path: "inner-added.txt", status: "added" },
+      { path: "moved-in.txt", status: "added" },
+    ]);
+  });
+
+  test("report an empty list when no work is unreviewed", async () => {
+    const repo = await makeRepository({ unreviewed: false });
+    const server = await start(repo);
+
+    const unreviewed = await (await server.get("/_show-me/changes?scope=unreviewed")).json();
+    expect(unreviewed).toEqual({ available: true, scope: "unreviewed", base: null, files: [] });
+
+    const working = await (await server.get("/_show-me/changes?scope=working")).json();
+    expect(working.files).toEqual([{ path: "wip.txt", status: "added" }]);
+  });
+
+  test("report no repository outside jj, and refuse an unknown scope before running anything", async () => {
+    const root = await makeRoot(BASE_LAYOUT);
+    const server = await start(root);
+
+    for (const scope of ["unreviewed", "working"]) {
+      expect(await (await server.get(`/_show-me/changes?scope=${scope}`)).json()).toEqual({ available: false });
+    }
+
+    // Outside a repository a valid scope answers 200, so a 400 proves validation came first.
+    const cases: Array<[string, string]> = [
+      ["/_show-me/changes?scope=bogus", "bogus"],
+      ["/_show-me/changes", ""],
+    ];
+    for (const [target, name] of cases) {
+      const response = await server.get(target);
+      expect(response.status).toBe(400);
+      expect(await response.text()).toBe(`Unknown scope '${name}'; expected one of unreviewed, working\n`);
+    }
+  });
+
+  test("never create repository operations", async () => {
+    const repo = await makeRepository();
+    const server = await start(repo);
+    const before = await operationCount(repo);
+
+    for (const scope of ["unreviewed", "working", "unreviewed", "working"]) {
+      expect((await server.get(`/_show-me/changes?scope=${scope}`)).status).toBe(200);
+    }
+
+    expect(before).toBeGreaterThan(1);
+    expect(await operationCount(repo)).toBe(before);
+  });
+
+  test("name the scope when jj fails", async () => {
+    const repo = await makeRepository();
+    await rm(path.join(repo, ".jj", "repo", "op_heads"), { recursive: true, force: true });
+    const server = await start(repo);
+
+    const response = await server.get("/_show-me/changes?scope=working");
+
+    expect(response.status).toBe(500);
+    expect(await response.text()).toStartWith("Could not read the working changes: ");
+  });
+});
+
+describe("command runner", () => {
+  test("reject at the timeout and kill descendants holding the output open", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "show-me-runner-"));
+    cleanups.push(() => rm(directory, { recursive: true, force: true }));
+    const pidFile = path.join(directory, "pid");
+
+    const started = Date.now();
+    await expect(
+      runCommand("sh", ["-c", `sleep 300 & echo $! > '${pidFile}'; wait`], directory, 300),
+    ).rejects.toThrow("sh timed out after 0.3s");
+    expect(Date.now() - started).toBeLessThan(3000);
+
+    const pid = Number((await readFile(pidFile, "utf8")).trim());
+    expect(pid).toBeGreaterThan(1);
+    await Bun.sleep(100);
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+});
+
 describe("access policy", () => {
   test("refuse traversal and encoded escapes", async () => {
     const root = await makeRoot(BASE_LAYOUT);
@@ -541,3 +688,62 @@ describe("startup", () => {
     );
   });
 });
+
+// --- jj fixtures ---
+
+const JJ_ENV = { ...process.env, JJ_USER: "Show Me", JJ_EMAIL: "show-me@example.com" };
+
+async function jj(cwd: string, ...args: string[]): Promise<string> {
+  const child = Bun.spawn(["jj", "--color=never", ...args], { cwd, env: JJ_ENV, stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  if (code !== 0) throw new Error(`jj ${args.join(" ")} failed: ${stderr}`);
+  return stdout;
+}
+
+async function operationCount(repo: string): Promise<number> {
+  const log = await jj(repo, "--ignore-working-copy", "op", "log", "--no-graph", "-T", 'id.short() ++ "\\n"');
+  return log.split("\n").filter((line) => line !== "").length;
+}
+
+/**
+ * Builds a jj repository: a base commit, optionally an `unreviewed:` commit that adds,
+ * modifies, removes and renames files (plus hidden and protected ones), and a working-copy
+ * file that a jj command has already picked up.
+ */
+async function makeRepository(options: { unreviewed?: boolean } = {}): Promise<string> {
+  const repo = await makeRoot({
+    "keep.txt": "keep\n",
+    "edit.txt": "before\n",
+    "gone.txt": "gone\n",
+    "old.txt": "old\n",
+    "outside-old.txt": "outside\n",
+    "hide-me.txt": "hide\n",
+    "sub/inner.txt": "inner\n",
+  });
+  await jj(repo, "git", "init", ".");
+  await jj(repo, "commit", "-m", "base");
+
+  if (options.unreviewed !== false) {
+    await writeFile(path.join(repo, "added.txt"), "added\n");
+    await writeFile(path.join(repo, "edit.txt"), "after\n");
+    await rm(path.join(repo, "gone.txt"));
+    await rename(path.join(repo, "old.txt"), path.join(repo, "renamed.txt"));
+    await mkdir(path.join(repo, ".hidden"), { recursive: true });
+    await writeFile(path.join(repo, ".hidden", "hidden-note.txt"), "hidden\n");
+    await mkdir(path.join(repo, "secrets"), { recursive: true });
+    await writeFile(path.join(repo, "secrets", "plan.txt"), "secret\n");
+    await writeFile(path.join(repo, "sub", "inner-added.txt"), "inner added\n");
+    await rename(path.join(repo, "outside-old.txt"), path.join(repo, "sub", "moved-in.txt"));
+    await rename(path.join(repo, "hide-me.txt"), path.join(repo, ".hidden", "hide-me.txt"));
+    await jj(repo, "describe", "-m", "unreviewed: agent work");
+    await jj(repo, "new");
+  }
+
+  await writeFile(path.join(repo, "wip.txt"), "wip\n");
+  await jj(repo, "status");
+  return repo;
+}

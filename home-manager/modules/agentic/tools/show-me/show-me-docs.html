@@ -34,7 +34,17 @@
       <a class="smd-btn smd-raw" href="?raw=1" target="_blank" rel="noopener">Raw</a>
     </header>
     <div class="smd-layout">
-      <nav class="smd-nav" id="smd-nav" aria-label="Files"></nav>
+      <nav class="smd-nav" id="smd-nav" aria-label="Files">
+        <div class="smd-changes" hidden>
+          <select class="smd-changes-scope" aria-label="Set of changes"></select>
+          <button class="smd-btn smd-changes-toggle" type="button" aria-pressed="false" aria-label="Show changed files only" title="Show changed files only">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z" /></svg>
+          </button>
+          <button class="smd-btn smd-changes-refresh" type="button" aria-label="Refresh changes" title="Refresh changes">&#8635;</button>
+          <p class="smd-changes-error" role="status" hidden></p>
+        </div>
+        <div class="smd-tree"></div>
+      </nav>
       <div class="smd-width-handle smd-tree-handle" data-panel="tree" aria-hidden="true"></div>
       <main class="smd-main">
         <div class="smd-outline-frame">
