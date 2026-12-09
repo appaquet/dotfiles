@@ -252,14 +252,257 @@ local function open_daily_with_hydrate(day_arg)
 		nil, vim.api.nvim_get_current_buf())
 end
 
+-- Task editing on Inbox and area lists (syntax contract: exomind `todos` skill)
+local inbox_path = "notes/inbox.md"
+
+local function today_str()
+	return os.date("%Y-%m-%d")
+end
+
+local function parse_checkbox(line)
+	local prefix, state, rest = line:match("^(%s*[-*+]%s+)%[([ ~xX])%]%s?(.*)$")
+	if not prefix then
+		return nil
+	end
+	return { prefix = prefix, state = state:lower(), text = rest }
+end
+
+local function set_marker(text, name, value)
+	text = text:gsub("%s*@" .. name .. "%b()", "")
+	if value then
+		text = text .. " @" .. name .. "(" .. value .. ")"
+	end
+	return text
+end
+
+local function format_checkbox(cb)
+	return cb.prefix .. "[" .. cb.state .. "] " .. cb.text
+end
+
+-- Cycles the checkbox on the current line: [ ] -> [~] -> [x] @done(today) -> [ ].
+local function cycle_task_state()
+	local row = vim.api.nvim_win_get_cursor(0)[1]
+	local cb = parse_checkbox(vim.api.nvim_buf_get_lines(0, row - 1, row, false)[1])
+	if not cb then
+		vim.notify("No task on this line", vim.log.levels.WARN)
+		return
+	end
+
+	if cb.state == " " then
+		cb.state = "~"
+	elseif cb.state == "~" then
+		cb.state = "x"
+		cb.text = set_marker(cb.text, "done", today_str())
+	else
+		cb.state = " "
+		cb.text = set_marker(cb.text, "done", nil)
+	end
+	vim.api.nvim_buf_set_lines(0, row - 1, row, false, { format_checkbox(cb) })
+end
+
+-- Resolves "+Nd", "+Nw" or "YYYY-MM-DD" to a date string; nil when invalid.
+local function resolve_defer_date(input)
+	local n, unit = input:match("^%+(%d+)([dw])$")
+	if n then
+		local days = tonumber(n) * (unit == "w" and 7 or 1)
+		local now = os.date("*t")
+		return os.date("%Y-%m-%d", os.time({ year = now.year, month = now.month, day = now.day + days, hour = 12 }))
+	end
+
+	local y, m, d = input:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+	if y then
+		local ts = os.time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 12 })
+		if os.date("%Y-%m-%d", ts) == input then
+			return input
+		end
+	end
+	return nil
+end
+
+-- Sets, replaces or (on empty input) clears @defer on the task under the cursor.
+local function postpone_task()
+	local bufnr = vim.api.nvim_get_current_buf()
+	local row = vim.api.nvim_win_get_cursor(0)[1]
+	local cb = parse_checkbox(vim.api.nvim_buf_get_lines(bufnr, row - 1, row, false)[1])
+	if not cb then
+		vim.notify("No task on this line", vim.log.levels.WARN)
+		return
+	end
+
+	vim.ui.input({ prompt = "Defer until (+1d, +1w, YYYY-MM-DD, empty clears): " }, function(input)
+		if input == nil then
+			return
+		end
+		input = vim.trim(input)
+
+		local date = nil
+		if input ~= "" then
+			date = resolve_defer_date(input)
+			if not date then
+				vim.notify("Invalid date: " .. input, vim.log.levels.ERROR)
+				return
+			end
+		end
+
+		cb.text = set_marker(cb.text, "defer", date)
+		vim.api.nvim_buf_set_lines(bufnr, row - 1, row, false, { format_checkbox(cb) })
+	end)
+end
+
+-- Returns the "tags:" values of a note's frontmatter (e.g. "#todo", "#done"), or an empty list.
+local function frontmatter_tags(lines)
+	local tags = {}
+	if lines[1] ~= "---" then
+		return tags
+	end
+	for i = 2, #lines do
+		if lines[i] == "---" then
+			break
+		end
+		local value = lines[i]:match("^tags:%s*(.*)$")
+		if value then
+			for tag in value:gmatch("[^%s,%[%]]+") do
+				table.insert(tags, tag)
+			end
+		end
+	end
+	return tags
+end
+
+-- Returns the list's title: its first "# " heading, else its file basename.
+local function list_title(lines, path)
+	for _, line in ipairs(lines) do
+		local title = line:match("^#%s+(.-)%s*$")
+		if title and title ~= "" then
+			return title
+		end
+	end
+	return vim.fn.fnamemodify(path, ":t:r")
+end
+
+-- Finds the Inbox first, then the other open "#todo" lists (notes tagged #todo and not #done)
+-- under <root>/notes, sorted by title. Returns { title, path } entries.
+local function discover_lists(root)
+	local inbox = root .. "/" .. inbox_path
+	local lists = {}
+	local found = vim.fn.systemlist({ "rg", "-l", "--glob", "*.md", "^tags:.*#todo", root .. "/notes" })
+	for _, path in ipairs(found) do
+		if path ~= inbox and vim.fn.filereadable(path) == 1 then
+			local lines = vim.fn.readfile(path, "", 30)
+			local tags = frontmatter_tags(lines)
+			if vim.tbl_contains(tags, "#todo") and not vim.tbl_contains(tags, "#done") then
+				table.insert(lists, { title = list_title(vim.fn.readfile(path), path), path = path })
+			end
+		end
+	end
+	table.sort(lists, function(a, b)
+		return a.title:lower() < b.title:lower()
+	end)
+
+	if vim.fn.filereadable(inbox) == 1 then
+		table.insert(lists, 1, { title = list_title(vim.fn.readfile(inbox), inbox), path = inbox })
+	end
+	return lists
+end
+
+-- Returns the new lines and the 0-based index to insert them at. Active tasks are the ones
+-- before the first "## Next" / "## Backlog" heading (or the end of the file), so the task
+-- lands after the last non-blank line of that part.
+local function list_add_edit(lines, task)
+	local boundary = #lines
+	for i, line in ipairs(lines) do
+		local name = line:match("^##%s+(.-)%s*$")
+		if name and (name:lower() == "next" or name:lower() == "backlog") then
+			boundary = i - 1
+			break
+		end
+	end
+
+	local anchor = 0
+	for i = boundary, 1, -1 do
+		if lines[i]:match("%S") then
+			anchor = i
+			break
+		end
+	end
+
+	local payload = { task }
+	-- Separate the task from a heading or frontmatter it would otherwise stick to
+	if anchor > 0 and (lines[anchor]:match("^#") or lines[anchor] == "---") then
+		table.insert(payload, 1, "")
+	end
+
+	-- Keep a blank line before the following heading
+	if lines[anchor + 1] and lines[anchor + 1]:match("^#") then
+		table.insert(payload, "")
+	end
+	return payload, anchor
+end
+
+-- Prompts for a list (Inbox first) and a text, then appends "- [ ] <text>" to that list.
+local function quick_add_task()
+	local lists = discover_lists(exomind_dir)
+	if #lists == 0 then
+		vim.notify("No Inbox or #todo list found in " .. exomind_dir .. "/notes", vim.log.levels.WARN)
+		return
+	end
+
+	vim.ui.select(lists, {
+		prompt = "List:",
+		format_item = function(list)
+			return list.title
+		end,
+	}, function(list)
+		if not list then
+			return
+		end
+		vim.ui.input({ prompt = "Task: " }, function(text)
+			text = text and vim.trim(text) or ""
+			if text == "" then
+				return
+			end
+
+			local bufnr = vim.fn.bufadd(list.path)
+			vim.fn.bufload(bufnr)
+			-- Read lines now: the file may have changed while prompting
+			local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+			local payload, anchor = list_add_edit(lines, "- [ ] " .. text)
+			local was_modified = vim.bo[bufnr].modified
+			vim.api.nvim_buf_set_lines(bufnr, anchor, anchor, false, payload)
+			if not was_modified then
+				vim.api.nvim_buf_call(bufnr, function()
+					vim.cmd("silent write")
+				end)
+			end
+			vim.notify("Added to " .. list.title .. ": " .. text)
+		end)
+	end)
+end
+
+-- Reload Exomind buffers changed on disk (server edits, auto-commit, sync)
+vim.api.nvim_create_autocmd({ "FocusGained", "BufEnter" }, {
+	group = vim.api.nvim_create_augroup("ExomindChecktime", { clear = true }),
+	callback = function(args)
+		if is_exomind_buffer(args.buf) then
+			vim.cmd("silent! checktime")
+		end
+	end,
+})
+
 -- Exomind keymaps
 vim.keymap.set("n", "<leader>mgh", function()
 	open_exomind_file("derived/home.md")
 end, { silent = true, desc = "Exomind: Goto home" })
 
 vim.keymap.set("n", "<leader>mgt", function()
-	open_exomind_file("derived/todos.md")
-end, { silent = true, desc = "Exomind: Goto todos" })
+	open_exomind_file(inbox_path)
+end, { silent = true, desc = "Exomind: Goto Inbox" })
+
+vim.keymap.set("n", "<leader>mx", cycle_task_state, { silent = true, desc = "Exomind: Cycle task state" })
+
+vim.keymap.set("n", "<leader>md", postpone_task, { silent = true, desc = "Exomind: Postpone task (@defer)" })
+
+vim.keymap.set("n", "<leader>ma", quick_add_task, { silent = true, desc = "Exomind: Quick-add task to a list" })
 
 vim.keymap.set("n", "<leader>mjj", function()
 	open_daily_with_hydrate("today")

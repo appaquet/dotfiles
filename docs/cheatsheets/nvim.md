@@ -330,10 +330,13 @@ Personal Knowledge Management System keymaps. Works from any directory - opens f
 not in Exomind, operates in-place when already in an Exomind buffer.
 
 * `<leader>mgh` Go to `derived/home.md`
-* `<leader>mgt` Go to `derived/todos.md`
+* `<leader>mgt` Go to the Inbox `notes/inbox.md`
 * `<leader>mjj` Open today's note
 * `<leader>mjp` Open yesterday's note
 * `<leader>mjn` Open tomorrow's note
+* `<leader>mx` Cycle the task checkbox (`[ ]` → `[~]` → `[x] @done(today)` → `[ ]`)
+* `<leader>md` Postpone the task: set `@defer` (`+1d`, `+2w`, `YYYY-MM-DD`, empty clears)
+* `<leader>ma` Quick-add a task: pick a list (Inbox first, then open `#todo` notes), appended to its active part (before `## Next`/`## Backlog`)
 * `<leader>mf` Find files in Exomind vault
 * `<leader>ms` Search content in Exomind vault
 * `<leader>mS` Search workspace symbols via LSP
