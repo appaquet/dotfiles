@@ -29,6 +29,11 @@ let
       package = "npm:pi-hashline-edit-pro@7.2.1";
     }
 
+    # https://github.com/dbachelder/pi-btw
+    {
+      package = "npm:pi-btw@0.9.0";
+    }
+
     # https://github.com/tintinweb/pi-subagents
     {
       package = "npm:@tintinweb/pi-subagents@0.26.3";
