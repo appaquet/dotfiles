@@ -14,9 +14,8 @@ import { groupFolders, folderOfSpace, foldKey, dropPlan } from "./folders.js";
 import { repoName, spaceAvatar } from "./names.js";
 import { readMachineOrder, resolveMachineOrder, moveMachine, trackMachinePress, releaseMachinePress } from "./machine-order.js";
 import { visibleNavOrder, step } from "./nav.js";
-import { spaceTerminals, spaceUrl, spaceShowMe, showMeTip } from "./show-me.js";
+import { spaceTerminals, spaceUrl, spaceTicket, spaceShowMe, showMeTip } from "./show-me.js";
 import { FORWARDS_KEY, parseSpec, planForwards, forwardCommand, forwardTip } from "./forwards.js";
-import { TICKETS_KEY, staleTickets } from "./tickets.js";
 import { SHOW_LABEL, spacesToShow } from "./show.js";
 
 function find(node, id) {
@@ -125,7 +124,6 @@ export default class Spaces extends View {
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => this.refreshMachines(cx));
     cx.timer.every(3000, (cx) => this.syncForwards(cx));
-    cx.timer.every(3000, () => this.forgetTickets());
     cx.timer.every(1000, () => this.showAsked());
     cx.timer.every(5000, (cx) => this.probeForwards(cx));
     // Refresh only when the refs could have changed (see `due`).
@@ -484,10 +482,12 @@ export default class Spaces extends View {
     } catch {}
   }
 
-  // The space's right-click menu: AP's copy of Herdr's, with "Forward ports…" (space-menu mod).
-  menu(w) {
+  // The space's right-click menu: AP's copy of Herdr's, with "Forward ports…" (space-menu mod). The
+  // menu and its ticket dialog get the space's ticket and terminals, which only this mod resolves.
+  menu(w, terms, ticket) {
+    const target = { id: w.id, ticket, terminals: terms.map((term) => term.address) };
     // A popup is as tall as its items; height is only the most.
-    openOverlay({ mod: "space-menu", kind: "popup", width: 200, height: 300, props: { tab: "space", target: { id: w.id } } });
+    openOverlay({ mod: "space-menu", kind: "popup", width: 200, height: 300, props: { tab: "space", target } });
   }
 
   // Brings the hidden forward terminals in line with the saved port lists (see forwards.js): one
@@ -512,19 +512,6 @@ export default class Spaces extends View {
         this.forwarding = false;
       }
     });
-  }
-
-  // Drops the saved tickets of closed spaces (see tickets.js); never while checked (no window).
-  forgetTickets() {
-    const saved = shared(TICKETS_KEY);
-    if (!saved || !window()) return;
-
-    const stale = staleTickets({ saved, spaces: spaces(), layouts: machines() });
-    if (!stale.length) return;
-
-    const next = { ...saved };
-    for (const space of stale) delete next[space];
-    setShared(TICKETS_KEY, next);
   }
 
   // Switches to the space `jjwh` asked to show (see show.js), then removes the ask so it happens
@@ -956,7 +943,7 @@ export default class Spaces extends View {
     const showMe = spaceShowMe(terms);
     const url = spaceUrl(terms);
     const forwards = (shared(FORWARDS_KEY) ?? {})[w.id];
-    const ticket = (shared(TICKETS_KEY) ?? {})[w.id];
+    const ticket = spaceTicket(terms);
     const colors = shared("space.colors") ?? {};
     const color = colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
@@ -997,7 +984,7 @@ export default class Spaces extends View {
         else if (from === w.id) run("space.select", { id: w.id });
         cx.notify();
       })
-      .on_mouse_down("right", () => this.menu(w))
+      .on_mouse_down("right", () => this.menu(w, terms, ticket))
       .child(
         h_flex()
           .gap(9)

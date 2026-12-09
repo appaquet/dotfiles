@@ -1,4 +1,4 @@
-// A space's live terminals, and the workspace URL and show-me servers they advertise. A terminal
+// A space's live terminals, and the workspace URL, ticket and show-me servers they advertise. A terminal
 // belongs to a space through a `herdr.space` label, a pane of one of the space's tabs, or an hc
 // child of either, so a server started in a helper terminal is found too. Callers read their live
 // terminals, panes and spaces from `herdr` and pass them in, which keeps this module testable
@@ -50,6 +50,12 @@ export function spaceTerminals(spaceId, { terminals, panes, spaces }) {
 // workspace's environment (hc/space-url.fish).
 export function spaceUrl(terms) {
   return terms.map((term) => term.labels?.["space.url"]).find(Boolean) ?? null;
+}
+
+// The space's ticket: the first `space.ticket` label, set on every terminal of the space by the
+// ticket dialog (`ticket` mod) or by an agent's `space-ticket set`.
+export function spaceTicket(terms) {
+  return terms.map((term) => term.labels?.["space.ticket"]).find(Boolean) ?? null;
 }
 
 // Live `show-me.<port>=<url>` labels belonging to a space, highest port first.

@@ -1,9 +1,9 @@
 { pkgs }:
 
-# Unit tests for the matcher behind the show-me icon and the workspace URL: a space's terminals are
-# its `herdr.space`-labelled ones, its tab pane terminals, and their hc helper children. Both mods
-# carry the same module (a mod cannot import from another mod's folder), so the suite runs both
-# copies and fails when they drift apart.
+# Unit tests for the matcher behind the show-me icon, the workspace URL and the space ticket: a
+# space's terminals are its `herdr.space`-labelled ones, its tab pane terminals, and their hc helper
+# children. Both mods carry the same module (a mod cannot import from another mod's folder), so the
+# suite runs both copies and fails when they drift apart.
 
 pkgs.runCommand "show-me-unit-check"
   {

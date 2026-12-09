@@ -201,5 +201,6 @@ in
     pkgs.rodeo # TUI client for hc
     inputs'.llm-agents.packages.herdr-core
     inputs'.llm-agents.packages.herdr-app
+    (import ./space-ticket.nix { inherit pkgs; })
   ];
 }

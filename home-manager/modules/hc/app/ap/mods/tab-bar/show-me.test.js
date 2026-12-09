@@ -4,7 +4,7 @@
 // The same file lives in `spaces-status`: a mod cannot import from another mod's folder.
 
 import { describe, expect, test } from "bun:test";
-import { spaceTerminals, spaceUrl, spaceShowMe, showMeTip } from "./show-me.js";
+import { spaceTerminals, spaceUrl, spaceTicket, spaceShowMe, showMeTip } from "./show-me.js";
 
 const MACHINE = "deskapp";
 const SPACE = `${MACHINE}/spc43ebd004878546ced32920248c23418`;
@@ -166,6 +166,37 @@ describe("spaceUrl", () => {
 
   test("is null when no terminal carries the label", () => {
     expect(spaceUrl(spaceTerminals(OTHER, background()))).toBeNull();
+  });
+});
+
+describe("spaceTicket", () => {
+  test("takes the first labelled terminal of the space, including hc children", () => {
+    const data = {
+      spaces: [space(SPACE, ENGINE_TAB)],
+      panes: [pane(ENGINE_TAB, `${MACHINE}/t158`)],
+      terminals: [
+        term(`${MACHINE}/t158`),
+        term(`${MACHINE}/t15d`, { parent: `${MACHINE}/t158`, labels: { "space.ticket": "https://linear.app/acme/issue/ENG-2" } }),
+        term(`${MACHINE}/t14z`, { labels: { "herdr.space": "spc43ebd004878546ced32920248c23418", "space.ticket": "https://linear.app/acme/issue/ENG-1" } }),
+      ],
+    };
+
+    expect(spaceTicket(spaceTerminals(SPACE, data))).toBe("https://linear.app/acme/issue/ENG-1");
+    expect(spaceTicket(spaceTerminals(SPACE, { ...data, terminals: data.terminals.slice(0, 2) }))).toBe("https://linear.app/acme/issue/ENG-2");
+  });
+
+  test("ignores another space's ticket and empty labels", () => {
+    const data = {
+      spaces: [space(SPACE, ENGINE_TAB), space(OTHER, BACKGROUND_TAB)],
+      panes: [pane(ENGINE_TAB, `${MACHINE}/t14z`)],
+      terminals: [
+        term(`${MACHINE}/t14z`, { labels: { "space.ticket": "" } }),
+        term(`${MACHINE}/t16a`, { labels: { "herdr.space": "sp6cb0083b5b454ecea6cdc4fb5403c623", "space.ticket": "https://jira.acme.com/browse/OPS-9" } }),
+      ],
+    };
+
+    expect(spaceTicket(spaceTerminals(SPACE, data))).toBeNull();
+    expect(spaceTicket(spaceTerminals(OTHER, data))).toBe("https://jira.acme.com/browse/OPS-9");
   });
 });
 

@@ -6,7 +6,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, terminals, run, openOverlay, theme, window, shared, layout, settings, exec, hc } from "herdr";
-import { spaceTerminals, spaceUrl, spaceShowMe, showMeTip } from "./show-me.js";
+import { spaceTerminals, spaceUrl, spaceTicket, spaceShowMe, showMeTip } from "./show-me.js";
 
 // A PR's icon and tooltip, as the sidebar draws them (spaces-status/prs.js `prLook`, `prTip`; a mod can't import
 // from another mod's folder): the file per state, open and draft PRs colored by CI.
@@ -139,7 +139,7 @@ export default class Tabs extends View {
         .child(svg("mods/workspace-chrome/monitor.svg").size(14).text_color(t.accent))
         .child(showMe.length > 1 ? `Show-me (${showMe.length})` : "Show-me");
     };
-    const ticket = space && shared("space.tickets")?.[space.id];
+    const ticket = spaceTicket(terms);
     const ticketButton = () => {
       return h_flex().id("ticket").h(26).px(8).flex_none().items_center().rounded(6)
         .bg(t.chrome).hover(s => s.bg(t.hover)).tooltip(ticket).on_mouse_down("left", stop)

@@ -10,6 +10,7 @@
       checks.port-forward-unit = import ./checks/port-forward-unit.nix { inherit pkgs; };
       checks.show-me-unit = import ./checks/show-me-unit.nix { inherit pkgs; };
       checks.space-show-unit = import ./checks/space-show-unit.nix { inherit pkgs; };
+      checks.space-ticket-unit = import ./checks/space-ticket-unit.nix { inherit pkgs; };
       checks.spaces-rows-unit = import ./checks/spaces-rows-unit.nix { inherit pkgs; };
       checks.status-bar-color-unit = import ./checks/status-bar-color-unit.nix { inherit pkgs; };
       checks.status-bar-clock-unit = import ./checks/status-bar-clock-unit.nix { inherit pkgs; };

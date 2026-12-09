@@ -12,7 +12,9 @@
         parts = builtins.match "---\nname: [^\n]*\ndescription: ([^\n]*)\n---\n((.|\n)*)" upstream;
       in
       {
-        description = builtins.fromJSON (builtins.elemAt parts 0);
+        description =
+          builtins.fromJSON (builtins.elemAt parts 0)
+          + " Also use it to find or set the ticket (Linear, Jira or GitHub issue link) of the Herdr space you work in.";
         content =
           builtins.elemAt parts 1
           + "\nFor mods, layouts and themes in AP's setup, use the installed `herdr-app` skill (it carries AP's setup notes) rather than `herdr-app --skill`.\n"
@@ -26,6 +28,12 @@
             * If `hc` is unavailable or declined, explain the impact on the requested lifetime and visibility before proposing an alternative. Follow stricter task rules, such as ${
               scope.skills."show-me".reference
             } for `show-me-serve`.
+
+            ## Space ticket
+
+            * A Herdr space can carry a ticket: one issue URL (Linear, Jira, GitHub, …) that AP links to the work done in that space. Herdr shows it as an icon on the space.
+            * `space-ticket` prints your space's ticket from any terminal of the space, on any machine. Read it when the work needs the ticket, e.g. AP refers to "the ticket". When none is set, ask AP instead of guessing one.
+            * Set, replace or clear it only when AP asks: `space-ticket set <url>` or `space-ticket clear`. It updates the whole space, and Herdr shows the change.
           '';
       };
 

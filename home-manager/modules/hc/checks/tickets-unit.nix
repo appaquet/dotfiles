@@ -1,7 +1,7 @@
 { pkgs }:
 
-# Unit tests for space tickets: the ticket dialog's URL check (`ticket` mod) and the sidebar's
-# forgetting of closed spaces' tickets (`spaces-status` mod). Each mod owns its own module.
+# Unit tests for the ticket dialog's URL check (`ticket` mod). Reading a space's ticket from its
+# terminals' labels is covered by show-me-unit.
 
 pkgs.runCommand "tickets-unit-check"
   {
@@ -9,11 +9,9 @@ pkgs.runCommand "tickets-unit-check"
   }
   ''
     set -eu
-    mkdir -p suite/ticket suite/spaces-status
+    mkdir -p suite/ticket
     cp ${../app/ap/mods/ticket/tickets.js} suite/ticket/tickets.js
     cp ${../app/ap/mods/ticket/tickets.test.js} suite/ticket/tickets.test.js
-    cp ${../app/ap/mods/spaces-status/tickets.js} suite/spaces-status/tickets.js
-    cp ${../app/ap/mods/spaces-status/tickets.test.js} suite/spaces-status/tickets.test.js
     cd suite
 
     if ! HOME=$TMPDIR bun test >unit.out 2>&1; then

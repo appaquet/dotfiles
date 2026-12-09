@@ -4,11 +4,12 @@
 // a command "worktree" opens the worktree dialog instead.
 // AP's copy of Herdr's `menu`, opened by spaces-status: a space on a machine reached over ssh also
 // gets "Forward ports…" (command "forwards"), which opens the port-forward dialog. Every space gets
-// "Add ticket…" / "Edit ticket…" (command "ticket"), which opens the ticket dialog.
+// "Add ticket…" / "Edit ticket…" (command "ticket"), which opens the ticket dialog with the space's
+// ticket and terminals that spaces-status passes in the target.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, exec, hc, shared } from "herdr";
+import { run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, exec, hc } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -70,7 +71,7 @@ function items(p, git, ssh) {
         ...(git ? [["New worktree", "worktree", { space: tg.id, action: "new" }], ["Open worktree", "worktree", { space: tg.id, action: "open" }]] : []),
         ...(git === "linked" ? [["Remove worktree", "worktree", { space: tg.id, action: "remove" }]] : []),
         ...(ssh ? [["Forward ports…", "forwards", { space: tg.id }]] : []),
-        [shared("space.tickets")?.[tg.id] ? "Edit ticket…" : "Add ticket…", "ticket", { space: tg.id }],
+        [tg.ticket ? "Edit ticket…" : "Add ticket…", "ticket", { space: tg.id, ticket: tg.ticket, terminals: tg.terminals ?? [] }],
         ["Close", "space.close", { id: tg.id }],
       ];
     default:

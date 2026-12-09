@@ -1,15 +1,16 @@
 // The dialog editing a space's ticket: one URL (a GitHub or Linear issue, any tracker). Enter saves it
-// into shared state, where spaces-status and tab-bar show it as an icon; an empty value removes it.
-// Esc cancels. Opened from the space menu with `props: { space }`.
+// as a `space.ticket` hc label on every terminal of the space, where spaces-status and tab-bar show it
+// as an icon and agents read it; an empty value removes it. Esc cancels. Opened from the space menu
+// with `props: { space, ticket, terminals }` (the terminal addresses spaces-status resolved).
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { props, closeOverlay, theme, shared, setShared, spaces } from "herdr";
-import { TICKETS_KEY, validateTicket } from "./tickets.js";
+import { props, closeOverlay, theme, hc, spaces } from "herdr";
+import { TICKET_LABEL, validateTicket } from "./tickets.js";
 
 export default class Ticket extends View {
   init(_props, cx) {
-    const value = (shared(TICKETS_KEY) ?? {})[props()?.space] ?? "";
+    const value = props()?.ticket ?? "";
     this.error = null;
     this.input = InputState.new({ value, placeholder: "https://…" });
     if (value) this.input.set_selected_range({ start: 0, end: value.length });
@@ -23,22 +24,37 @@ export default class Ticket extends View {
     this.handle = cx.focus_handle();
   }
 
-  // Saves a valid URL, removes the ticket when empty, or shows why the text isn't a link.
+  // Labels the space's terminals with a valid URL (an empty one removes the label), or shows why the
+  // text isn't a link or the labels could not be set.
   submit(cx) {
-    const space = props().space;
+    const { ticket, terminals = [], overlay } = props();
     const result = validateTicket(this.input.value());
     if (result.error) {
       this.error = result.error;
       cx.notify();
       return;
     }
+    if (result.url === (ticket ?? "")) {
+      closeOverlay(overlay);
+      return;
+    }
+    if (!terminals.length) {
+      this.error = "No terminal in this space to hold the ticket";
+      cx.notify();
+      return;
+    }
 
-    const saved = shared(TICKETS_KEY) ?? {};
-    const next = { ...saved };
-    if (result.url) next[space] = result.url;
-    else delete next[space];
-    if (saved[space] !== next[space]) setShared(TICKETS_KEY, next);
-    closeOverlay(props().overlay);
+    cx.spawn(async (cx) => {
+      const label = `${TICKET_LABEL}=${result.url}`;
+      const runs = await Promise.all(terminals.map((address) => hc(["label", address, label]).catch(() => null)));
+      if (runs.every((r) => r?.code === 0)) {
+        closeOverlay(overlay);
+        return;
+      }
+
+      this.error = "Could not label every terminal of the space";
+      cx.notify();
+    });
   }
 
   key(e, cx) {

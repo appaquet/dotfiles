@@ -1,9 +1,9 @@
-// A space's ticket: one URL (a GitHub or Linear issue, any tracker) saved per space in shared state
-// and shown as an icon in the sidebar and tab bar. This module validates what the ticket dialog saves.
-// It imports nothing, so it runs under bun.
+// A space's ticket: one URL (a GitHub or Linear issue, any tracker) held as a `space.ticket` hc label
+// on every terminal of the space, and shown as an icon in the sidebar and tab bar. This module
+// validates what the ticket dialog saves. It imports nothing, so it runs under bun.
 
-/** Shared-state key of the saved tickets: `{ [spaceId]: url }`. */
-export const TICKETS_KEY = "space.tickets";
+/** hc label holding the ticket on each terminal of the space. */
+export const TICKET_LABEL = "space.ticket";
 
 /**
  * Checks the dialog's text: `{ url }` with the trimmed URL (`""` removes the ticket), or `{ error }`
