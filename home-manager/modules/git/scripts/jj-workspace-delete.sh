@@ -43,12 +43,20 @@ if [ -n "$project" ]; then
   fi
 fi
 
-# Ending a space's terminals closes its tabs, and a space closes with its last tab. Herdr may
-# end the active shell, so this must remain the final step.
+# Ending a space's terminals closes its tabs, and a space closes with its last tab. Ending the
+# shell running jjwd ends jjwd, so that terminal goes last and this stays the final step.
 if [ -n "$addresses" ] && jj_herdr_core_available; then
+  self="${HC_TERMINAL_ID:-}"
   while IFS= read -r address; do
-    [ -n "$address" ] || continue
+    if [ -z "$address" ] || [ "$address" = "$self" ]; then
+      continue
+    fi
     hc kill "$address" >/dev/null 2>&1 ||
       echo "jjwd: could not end terminal '$address' of the Herdr space of '$name'" >&2
   done <<<"$addresses"
+
+  if [ -n "$self" ] && grep -Fxq -- "$self" <<<"$addresses"; then
+    hc kill "$self" >/dev/null 2>&1 ||
+      echo "jjwd: could not end terminal '$self' of the Herdr space of '$name'" >&2
+  fi
 fi

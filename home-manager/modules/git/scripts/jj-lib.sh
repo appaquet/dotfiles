@@ -90,15 +90,21 @@ jj_herdr_core_available() {
 }
 
 # jj_herdr_space_terminals <space-id> <workspace-root> - addresses of the live terminals that
-# belong to that Herdr space: those carrying its herdr.space label, plus any working inside the
-# workspace folder. The folder half is what recognises a space jj-utils did not create — one
-# made in the Herdr window, or holding a git worktree instead of a jj workspace. Returns
-# non-zero when the query itself failed, so callers can tell "nothing there" from "cannot ask".
+# belong to that Herdr space: those carrying its herdr.space label, any working inside the
+# workspace folder, and every terminal sharing a space with those. The folder half is what
+# recognises a space jj-utils did not create — one made in the Herdr window, or holding a git
+# worktree instead of a jj workspace — and its space label then brings in its tabs working
+# elsewhere. Returns non-zero when the query itself failed, so callers can tell "nothing
+# there" from "cannot ask".
 jj_herdr_space_terminals() {
   local space_id="$1"
   local root="$2"
   local labelled=""
   local in_folder=""
+  local address=""
+  local id=""
+  local ids=""
+  local others=""
 
   command -v hc >/dev/null 2>&1 || return 0
   command -v jq >/dev/null 2>&1 || return 0
@@ -114,6 +120,29 @@ jj_herdr_space_terminals() {
     2>/dev/null); then
     return 2
   fi
+
+  # Only `hc get` shows labels. A terminal that exited since the listing just has none.
+  while IFS= read -r address; do
+    if [ -z "$address" ]; then
+      continue
+    fi
+    id=$(hc get --json "$address" 2>/dev/null |
+      jq -r '.labels["herdr.space"] // empty' 2>/dev/null) || id=""
+    if [ -n "$id" ] && [ "$id" != "$space_id" ]; then
+      ids+="$id"$'\n'
+    fi
+  done <<<"$in_folder"
+
+  while IFS= read -r id; do
+    if [ -z "$id" ]; then
+      continue
+    fi
+    if ! others=$(hc ls --json --label "herdr.space=$id" 2>/dev/null |
+      jq -r '.terminals[]?.address' 2>/dev/null); then
+      return 2
+    fi
+    labelled+=$'\n'"$others"
+  done < <(printf '%s' "$ids" | sort -u)
 
   printf '%s\n%s\n' "$labelled" "$in_folder" | sed '/^$/d' | sort -u
 }

@@ -69,8 +69,9 @@ new_repo() {
 
 # --- herdr-core stub -----------------------------------------------------------------
 # Every call is appended to $STUB_RECORD as `hc|arg|arg|…`. STUB_* variables answer for the
-# core. `kill` also flags whether the workspace folder still existed when it ran, which is
-# what pins the delete ordering.
+# core; `STUB_HC_BY_ID_<space id>` and `STUB_HC_GET_<address>` answer one space or terminal.
+# `kill` also flags whether the workspace folder still existed when it ran, which is what
+# pins the delete ordering.
 stubs="$out/stubs"
 mkdir -p "$stubs"
 printf '#!%s\n' "$(command -v bash)" >"$stubs/hc"
@@ -83,10 +84,20 @@ answer=""
 case "${1:-}" in
   ls)
     case "$*" in
-      *"--label herdr.space="*) answer="${STUB_HC_BY_SPACE:-}" ;;
+      *"--label herdr.space="*)
+        last="${*: -1}"
+        by_id="STUB_HC_BY_ID_${last#herdr.space=}"
+        answer="${!by_id:-${STUB_HC_BY_SPACE:-}}"
+        ;;
       *) answer="${STUB_HC_ALL:-}" ;;
     esac
     if [ -z "$answer" ]; then answer='{"terminals":[]}'; fi
+    printf '%s\n' "$answer"
+    ;;
+  get)
+    by_address="STUB_HC_GET_${*: -1}"
+    answer="${!by_address:-}"
+    if [ -z "$answer" ]; then answer='{"labels":{}}'; fi
     printf '%s\n' "$answer"
     ;;
   kill)
@@ -103,7 +114,8 @@ chmod +x "$stubs/hc"
 reset_stubs() {
   : >"$record"
   export STUB_RECORD="$record"
-  unset STUB_HC_ALL STUB_HC_BY_SPACE STUB_HC_EXIT STUB_KILL_WATCH
+  unset STUB_HC_ALL STUB_HC_BY_SPACE STUB_HC_EXIT STUB_KILL_WATCH HC_TERMINAL_ID
+  unset "${!STUB_HC_BY_ID_@}" "${!STUB_HC_GET_@}"
 }
 
 saved_path="$PATH"
@@ -172,6 +184,41 @@ assert_recorded "delete: ends every terminal the space held" "^hc\|kill\|t4$"
 assert_recorded "delete: ends the first terminal too" "^hc\|kill\|t5$"
 assert_not_recorded "delete: ends them only after removing the workspace" "hc.kill-ran-with-workspace-present"
 assert_eq "delete: the kills are the last thing done" "hc|kill|t5" "$(tail -n 1 "$record")"
+
+# --- delete run from inside its space ends its own terminal last --------------------
+( cd "$repo" && jj workspace add --name inside "$repo/inside" ) >/dev/null 2>&1 \
+  || { echo "FATAL: inside fixture setup failed" >&2; exit 1; }
+reset_stubs
+export STUB_HC_ALL="{\"terminals\":[{\"address\":\"t1\",\"cwd\":\"$root/inside\"}]}"
+export STUB_HC_BY_SPACE='{"terminals":[{"address":"t1"},{"address":"t8"},{"address":"t9"}]}'
+( cd "$repo" && HC_TERMINAL_ID=t1 jj-workspace-delete inside ) >/dev/null 2>&1; rc=$?
+assert_true "delete: run from inside its space succeeds" "$rc"
+assert_recorded "delete: ends the space's other terminals" "^hc\|kill\|t8$"
+assert_recorded "delete: ends every other terminal" "^hc\|kill\|t9$"
+assert_eq "delete: ends the terminal running it last" "hc|kill|t1" "$(tail -n 1 "$record")"
+
+# --- delete closes a window-made space, including tabs outside the folder ----------
+( cd "$repo" && jj workspace add --name windowed "$repo/windowed" ) >/dev/null 2>&1 \
+  || { echo "FATAL: windowed fixture setup failed" >&2; exit 1; }
+reset_stubs
+export STUB_HC_ALL="{\"terminals\":[{\"address\":\"t2\",\"cwd\":\"$root/windowed\"},{\"address\":\"t6\",\"cwd\":\"/docs\"},{\"address\":\"t7\",\"cwd\":\"/elsewhere\"}]}"
+export STUB_HC_GET_t2='{"labels":{"herdr.space":"spwin","herdr.tab":"tb1"}}'
+export STUB_HC_BY_ID_spwin='{"terminals":[{"address":"t2"},{"address":"t6"}]}'
+( cd "$repo" && jj-workspace-delete windowed ) >/dev/null 2>&1; rc=$?
+assert_true "delete: a space made in the window succeeds" "$rc"
+assert_recorded "delete: asks for the folder terminal's space" "^hc\|ls\|--json\|--label\|herdr\.space=spwin$"
+assert_recorded "delete: ends the terminal in the folder" "^hc\|kill\|t2$"
+assert_recorded "delete: ends its space's tab outside the folder" "^hc\|kill\|t6$"
+assert_not_recorded "delete: leaves terminals of other spaces" "hc|kill|t7"
+
+# --- an unreachable herdr-core still deletes the workspace -------------------------
+( cd "$repo" && jj workspace add --name unreachable "$repo/unreachable" ) >/dev/null 2>&1 \
+  || { echo "FATAL: unreachable fixture setup failed" >&2; exit 1; }
+reset_stubs
+export STUB_HC_EXIT=1
+( cd "$repo" && jj-workspace-delete unreachable ) >/dev/null 2>&1; rc=$?
+assert_true "delete: an unreachable herdr-core still succeeds" "$rc"
+assert_path "delete: removes the folder without herdr-core answers" absent "$root/unreachable"
 
 # --- a workspace without a space deletes without killing anything ------------------
 ( cd "$repo" && jj workspace add --name spartan "$repo/spartan" ) >/dev/null 2>&1 \
