@@ -16,9 +16,17 @@
         content =
           builtins.elemAt parts 1
           + "\nFor mods, layouts and themes in AP's setup, use the installed `herdr-app` skill (it carries AP's setup notes) rather than `herdr-app --skill`.\n"
-          + "\nServers and other long-lived processes belong in hc terminals, not in a harness background job, so the person can watch them and a later session can find them; ${
-            scope.skills."show-me".reference
-          } relies on this for `show-me-serve`.\n";
+          + ''
+
+            ## Background jobs
+
+            * Start slow commands and long-lived jobs with `hc run --bg --name <name> --cwd <dir> -- <command> ...`. Run the program in the terminal's foreground so Herdr can show its output and manage it.
+            * Add `--outlive-parent` when the job should continue after the launching terminal exits. `--bg` only returns control to you. Keep session-only jobs tied to their parent.
+            * Give AP the job name and terminal address when handing it off. Use a bounded `hc wait` for completion and `hc read` for output.
+            * If `hc` is unavailable or declined, explain the impact on the requested lifetime and visibility before proposing an alternative. Follow stricter task rules, such as ${
+              scope.skills."show-me".reference
+            } for `show-me-serve`.
+          '';
       };
 
     # The herdr-app source ships its skill without frontmatter, so the body is wrapped here.

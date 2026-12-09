@@ -28,6 +28,10 @@
 
         If work fails after 5 attempts, STOP and ask user for instructions
 
+        Run slow commands and long-lived background jobs in a named Herdr Core (`hc`) terminal instead of using a harness background tool or detaching a shell process. Load ${
+          scope.skills."herdr-core".reference
+        } for launch and lifetime rules. Use the normal shell tool for quick foreground commands.
+
         ${scope.blocks."communication-style".embed}
 
         ${scope.blocks."user-briefing".embed}
