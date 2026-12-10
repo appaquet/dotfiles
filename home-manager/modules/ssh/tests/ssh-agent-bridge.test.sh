@@ -128,9 +128,9 @@ run_shell() { # run_shell <home> <argv> <incoming|-> <script|interactive>
         command+=(SSH_CONNECTION="1.2.3.4 1 5.6.7.8 22" SSH_AUTH_SOCK="$incoming")
     fi
     if [[ "$mode" = interactive ]]; then
-        command+=(fish --interactive "$report")
+        command+=(fish --no-config --interactive "$report")
     else
-        command+=(fish "$report")
+        command+=(fish --no-config "$report")
     fi
     "${command[@]}" 2>/dev/null | strip_ansi
 }
