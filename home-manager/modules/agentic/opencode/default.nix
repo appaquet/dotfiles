@@ -275,7 +275,7 @@ let
     autoupdate = false;
 
     experimental = {
-      disable_paste_summary = true;
+      todo = true;
     };
 
     instructions = [
@@ -452,16 +452,7 @@ let
   };
   yoloOpencodeJson = pkgs.writers.writeJSON "opencode-yolo.json" yoloConfig;
 
-  tuiJson = pkgs.writers.writeJSON "tui.json" {
-    "$schema" = "https://opencode.ai/tui.json";
-    theme = "tokyonight";
-  };
-
   commonExports = ''
-    export OPENCODE_ENABLE_EXA=1
-    export OPENCODE_EXPERIMENTAL_PARALLEL=1 # parallel web search
-    export OPENCODE_EXPERIMENTAL_FILEWATCHER=1 # reload direnv after devshell file changes
-    export OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=1 # non-blocking background sub-agents
     export OPENCODE_ROOT="$(pwd)"
 
     export JJ_EDITOR=false # fail loud if a jj command tries to open an editor
@@ -522,14 +513,9 @@ let
     "AGENTS.md"
   ];
 
-  fromPluginDir = name: pkgs.writeText name (builtins.readFile ./plugins/${name});
   commonSources = {
     ".config/opencode/opencode.json".source = opencodeJson;
     ".config/opencode/opencode-yolo.json".source = yoloOpencodeJson;
-    ".config/opencode/tui.json".source = tuiJson;
-    ".config/opencode/plugins/direnv.ts".source = fromPluginDir "direnv.ts";
-    ".config/opencode/plugins/throughput.ts".source = fromPluginDir "throughput.ts";
-    #".config/opencode/plugins/notify.ts".source = fromPluginDir "notify.ts"; # FIXME: doesn't work because ssh key unavailable in sandbox
   };
 in
 {
