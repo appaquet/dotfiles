@@ -48,7 +48,11 @@ jobs:
 
   nix_tests:
     if: github.actor != 'dependabot[bot]'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
     - uses: actions/checkout@v7.0.1
