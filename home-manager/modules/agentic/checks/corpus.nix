@@ -43,7 +43,6 @@ let
     "development"
     "orchestration"
     "planning"
-    "review-comments"
     "reviewer-usage"
     "task-management"
   ];
@@ -53,6 +52,7 @@ let
     "human-writer"
     "mem-writing"
     "pi-nix-config"
+    "review-comments"
     "security-audit"
     "show-me"
     "version-control"

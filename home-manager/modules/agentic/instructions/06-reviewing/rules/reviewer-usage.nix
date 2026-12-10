@@ -13,7 +13,11 @@
     { scope }:
     {
       content = ''
-        When to spend a reviewer sub-agent: `code-style-reviewer`, `code-correctness-reviewer`, `architecture-reviewer`, `requirements-reviewer`.
+        When to spend a reviewer sub-agent: ${scope.agents."code-style-reviewer".reference}, ${
+          scope.agents."code-correctness-reviewer".reference
+        }, ${scope.agents."architecture-reviewer".reference}, ${
+          scope.agents."requirements-reviewer".reference
+        }.
       '';
 
       tag = "reviewer-budget";

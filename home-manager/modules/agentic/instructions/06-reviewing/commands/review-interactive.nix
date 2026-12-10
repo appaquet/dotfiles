@@ -10,8 +10,7 @@
     ];
 
     content = ''
-      Goal: Interactively review feedback/comments, investigate each with sub-agent, and collect into phase documentation. 
-            User then call planning for those review items after he deemed collection is complete.
+      Goal: Interactively collect review feedback/comments, investigate each with a sub-agent, and record them in phase documentation. AP starts planning on these items once the collection is complete.
 
       Before reading, interpreting, or updating project or phase documents, load ${
         scope.skills."project-docs".reference
@@ -28,18 +27,17 @@
            ready and you are awaiting for reviews.
 
       2. For each feedback/comment, launch a ${
-        scope.agents."junior-dev".reference
-      } in background to explore/investigate the feedback.
-         Collect the results into questions/investigations section. 
+        scope.agents."mid-dev".reference
+      } in background to investigate the feedback.
+         Collect the results into questions/investigations section.
          If directly actionable without further planning, add to tasks section.
-         If planning is required, note it and tell user about it. 
+         If planning is required, note it and tell user about it.
          NEVER FIX them directly, we are only collecting feedback and investigations.
          Collect all your questions for when I'll trigger a planning workflow. Don't ask them as we go.
          Do NOT launch review agents for feedback. We're just collecting evidence, not reviewing anything yet.
 
-      3. When user calls planning flow for those items and all feedback/comments are investigated
-         and collected, place project-document updates per the
-         document version control rules in ${scope.skills."project-docs".reference}. 
+      3. When AP starts planning these items, first confirm every feedback/comment is investigated and recorded, then place the project-document updates per the
+         document version control rules in ${scope.skills."project-docs".reference}.
 
       ${scope.forHarness {
         claude = "NEVER engage the native plan mode `EnterPlanMode`";

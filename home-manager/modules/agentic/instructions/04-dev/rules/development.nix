@@ -21,7 +21,9 @@
         * Follow a SR&ED methodology: persist new uncertainties, hypothesis, decisions, insights,
           failed approaches to phase doc
 
-        * Leave existing TODO/FIXME/REVIEW comments intact, unless current work address them
+        * Leave existing TODO/FIXME/REVIEW comments intact, unless current work address them. To address REVIEW comments, load ${
+          scope.skills."review-comments".reference
+        }
 
         * When you wait on or poll something, bound it and make sure it watches what you started and can actually end; otherwise a broken wait silently runs forever
 

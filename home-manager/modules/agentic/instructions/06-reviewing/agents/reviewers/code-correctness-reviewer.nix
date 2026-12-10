@@ -1,39 +1,17 @@
 {
   nixantic.sources.review-workflow.agents."code-correctness-reviewer" =
     { scope }:
-    {
+    import ./_support/reviewer-agent.nix
+    // {
       description = "End-of-work review of code for logic correctness, potential bugs, and runtime issues. Not for routine or per-change checking.";
 
-      model = {
-        pi = {
-          model = "scoped/reviewer";
-        };
-      };
-
-      permission = {
-        opencode = {
-          task = "deny";
-        };
-        claude = {
-          disallowedTools = [ "Agent" ];
-        };
-        pi = {
-          allowedSubagents = false;
-        };
-      };
       content = ''
-        # Code Correctness Reviewer
+        # Code Correctness Reviewer (`code-correctness-reviewer`)
 
         ## Scope
 
         Search for project guidelines (may not exist)
         * `**/*security*.md`, `**/*testing*.md`
-
-        ## Comment Format
-
-        <edit-comment-format>
-        // REVIEW: code-correctness-reviewer - <description of issue, consequences, suggested fix>
-        </edit-comment-format>
 
         ## General Guidelines
 

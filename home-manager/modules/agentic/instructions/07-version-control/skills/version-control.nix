@@ -107,6 +107,7 @@
           * `<area>` is the conventional scope: a lowercase tag for the subsystem the change touches. Check jj log for examples. Optional per the format, but include it when the change maps to one clear area.
           * Keep the description imperative and near 10 words
           * The `unreviewed: ` prefix marks the change as pending review and promotion: it is selectable (`unreviewed()`, via `agent()`) and stripped by AP's promotion (jj-promote); never drop it yourself, and never push a change while it still carries the prefix. This applies to every agent change, scratch and final
+          * Exception: a temporary change that must be folded away before promotion uses the `private: ` prefix instead (`private: <type>(<area>): <short imperative>`): jj-promote skips it and jj refuses to push it
 
           ## AP helpers
 

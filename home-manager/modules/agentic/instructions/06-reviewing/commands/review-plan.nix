@@ -17,8 +17,11 @@
 
         ## Instructions
 
-        1. Ensure REVIEW comments found
-           * Use searching procedure
+        1. Find REVIEW comments
+           * Load ${
+             scope.skills."review-comments".reference
+           }: it owns the search, the addressing rules, and the review change lifecycle
+           * Search for comments as it describes
 
         2. Research for each comment
            * Read surrounding code to understand the issue
@@ -40,13 +43,14 @@
 
         5. Present plan
            * Show prioritized list with research findings, formatted as table
-           * Should address each comment using the addressing rule of review flow
+           * Address each comment following the skill's addressing rules
 
         6. Update project docs
            * Add fixes to the Tasks section of the best matching phase document, with priorities
+           * When the comments sit in a review change, state in the tasks that fixes go in a child change of it, per the skill's review change lifecycle
            * Never add review tasks to the main project document
-           * Update as user give further feedback
-           
+           * Update as user gives further feedback
+
         7. ${scope.blocks."engagement-gate".gate}
       '';
     };
