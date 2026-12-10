@@ -5,11 +5,13 @@
 // AP's copy of Herdr's `menu`, opened by spaces-status: a space on a machine reached over ssh also
 // gets "Forward ports…" (command "forwards"), which opens the port-forward dialog. Every space gets
 // "Add ticket…" / "Edit ticket…" (command "ticket"), which opens the ticket dialog with the space's
-// ticket and terminals that spaces-status passes in the target.
+// ticket and terminals that spaces-status passes in the target. "Color" (command "color") unfolds the
+// swatches spaces-status passes (←/→ pick, Enter sets, Esc folds) and saves the pick in shared
+// "space.colors", as Herdr's sheet-side menu does.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, exec, hc } from "herdr";
+import { run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, exec, hc, shared, setShared } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -72,6 +74,7 @@ function items(p, git, ssh) {
         ...(git === "linked" ? [["Remove worktree", "worktree", { space: tg.id, action: "remove" }]] : []),
         ...(ssh ? [["Forward ports…", "forwards", { space: tg.id }]] : []),
         [tg.ticket ? "Edit ticket…" : "Add ticket…", "ticket", { space: tg.id, ticket: tg.ticket, terminals: tg.terminals ?? [] }],
+        ...(tg.swatches?.length ? [["Color", "color", { space: tg.id }]] : []),
         ["Close", "space.close", { id: tg.id }],
       ];
     default:
@@ -89,6 +92,7 @@ function items(p, git, ssh) {
 function menuIcon(command, args) {
   if (command === "forwards") return "mods/spaces-status/arrow-left-right.svg";
   if (command === "ticket") return "mods/spaces-status/ticket.svg";
+  if (command === "color") return "mods/workspace-chrome/circle-check.svg";
   const name = command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : "terminal";
   return `mods/workspace-chrome/${name}.svg`;
 }
@@ -153,6 +157,8 @@ export default class Menu extends View {
     this.at = 0;
     this.git = null;
     this.ssh = false; // the space's machine is reached over ssh (forwards possible)
+    this.colors = false; // the Color swatch row is unfolded
+    this.colorAt = -1; // keyboard-picked swatch, -1 for none
     this.handle = cx.focus_handle();
     this.handle.focus();
     const p = props();
@@ -173,6 +179,11 @@ export default class Menu extends View {
   choose(i, cx) {
     const it = items(props(), this.git, this.ssh)[i];
     if (!it) return;
+    if (it[1] === "color") {
+      this.colors = !this.colors;
+      this.colorAt = -1;
+      return;
+    }
     closeOverlay(props()?.overlay);
     if (it[1] === "forwards") openOverlay({ mod: "port-forward", kind: "dialog", modal: true, width: 380, height: 190, props: it[2] });
     else if (it[1] === "ticket") openOverlay({ mod: "ticket", kind: "dialog", modal: true, width: 380, height: 190, props: it[2] });
@@ -180,9 +191,16 @@ export default class Menu extends View {
     else run(it[1], it[2]);
   }
 
+  chooseColor(token) {
+    const id = props()?.target?.id;
+    if (spaces().some((s) => s.id === id)) setShared("space.colors", { ...(shared("space.colors") ?? {}), [id]: token });
+    closeOverlay(props()?.overlay);
+  }
+
   render(cx) {
     const t = theme();
     const list = items(props(), this.git, this.ssh);
+    const { swatches = [], color } = props()?.target ?? {};
     return v_flex()
       .id("menu")
       .track_focus(this.handle)
@@ -192,11 +210,21 @@ export default class Menu extends View {
       .bg(t.popover)
       .text_size(12.8)
       .on_key_down((e, cx) => {
-        if (e.key === "down") this.at = (this.at + 1) % list.length;
-        else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
-        else if (e.key === "enter") this.choose(this.at, cx);
-        else if (e.key === "escape") closeOverlay(props().overlay);
-        else return;
+        if (e.key === "down" || e.key === "up") {
+          this.colorAt = -1;
+          this.at = (this.at + (e.key === "down" ? 1 : list.length - 1)) % list.length;
+        } else if (this.colors && (e.key === "left" || e.key === "right")) {
+          const n = swatches.length;
+          this.colorAt = this.colorAt < 0 ? (e.key === "right" ? 0 : n - 1) : (this.colorAt + (e.key === "right" ? 1 : n - 1)) % n;
+        } else if (e.key === "enter") {
+          if (this.colors && this.colorAt >= 0) this.chooseColor(swatches[this.colorAt].token);
+          else this.choose(this.at, cx);
+        } else if (e.key === "escape") {
+          if (this.colors) {
+            this.colors = false;
+            this.colorAt = -1;
+          } else closeOverlay(props().overlay);
+        } else return;
         cx.notify();
       })
       .children(
@@ -214,13 +242,29 @@ export default class Menu extends View {
             .text_color(t.foreground)
             .when(i === this.at, (el) => el.bg(t.selected))
             .hover((s) => s.bg(t.hover))
-            .on_click((_e, cx) => this.choose(i, cx))
+            .on_click((_e, cx) => {
+              this.choose(i, cx);
+              cx.notify();
+            })
             .child(svg(menuIcon(it[1], it[2])).size(14).flex_none().text_color(t.muted))
             .child(div().flex_1().child(it[0]))
-            .child(div().text_size(11).text_color(t.dim).child(shortcut(it[1], it[2])))),
+            .child(div().text_size(11).text_color(t.dim).child(shortcut(it[1], it[2])))
+            .when(it[1] === "color", (el) => el.child(svg(`mods/workspace-chrome/chevron-${this.colors ? "down" : "right"}.svg`).size(11).flex_none().text_color(t.dim))))
+            .when(it[1] === "color" && this.colors, (el) => el.child(swatchRow(t, swatches, color, this.colorAt, (token) => this.chooseColor(token)))),
         ),
       );
   }
+}
+
+// The unfolded Color row: one swatch per color, the space's current one checked.
+function swatchRow(t, swatches, current, at, pick) {
+  return h_flex().h(33).px(6).gap(3).items_center().children(swatches.map(({ token, name, fill }, j) =>
+    h_flex().id(`swatch-${token}`).size(28).items_center().justify_center().rounded(5)
+      .tooltip(name).cursor_pointer().hover((s) => s.bg(t.hover))
+      .when(j === at, (el) => el.bg(t.selected))
+      .on_click(() => pick(token))
+      .child(h_flex().size(16).items_center().justify_center().rounded(4).bg(fill)
+        .when(token === current, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(11).flex_none().text_color(t.chrome))))));
 }
 
 // Whether a machine is reached over plain ssh: added by host name, not through a custom command.

@@ -1,4 +1,5 @@
-// Workspace spaces: stable colored avatars, worktrees under their checkout,
+// Workspace spaces, drawn like the shipped sheet-side sidebar's list (sheet-side/spaces.js: marks per the
+// layout's Space marks option, row and rail look): stable space colors, worktrees under their checkout,
 // grouped by machine when more than one is known. At a row's end, the GitHub PR of
 // the jj bookmark its first terminal is on (shape for its state, color for its CI;
 // a click opens it) and the space's most urgent agent status. Click to switch,
@@ -7,11 +8,11 @@
 import * as fs from "fs/promises";
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, terminals, run, nextCommand, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, home, appHome } from "herdr";
+import { spaces, machines, panes, terminals, run, nextCommand, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, layoutOptions, home, appHome } from "herdr";
 import { CAP, parseGh, prSummary, ciRollup, nextDue, prLook, prTip, hasCi } from "./prs.js";
 import { groupRows } from "./rows.js";
 import { groupFolders, folderOfSpace, foldKey, dropPlan } from "./folders.js";
-import { repoName, spaceAvatar } from "./names.js";
+import { repoName, spaceAvatar, EMOJI } from "./names.js";
 import { readMachineOrder, resolveMachineOrder, moveMachine, trackMachinePress, releaseMachinePress } from "./machine-order.js";
 import { visibleNavOrder, step } from "./nav.js";
 import { spaceTerminals, spaceUrl, spaceTicket, spaceShowMe, showMeTip } from "./show-me.js";
@@ -53,9 +54,17 @@ const GH_LOG = () => `${appHome()}/data/${SELF}/github.log`;
 // Prints each local port given as an argument that accepts a connection (forward icons).
 const PROBE = 'for p; do nc -z -w 1 127.0.0.1 "$p" 2>/dev/null && echo "$p"; done';
 
-// What a stored color name looks like on an avatar (the same in every mod
-// that draws space avatars): one strong color per hue, light and dark alike.
-const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
+// A space's mark, as the shipped sheet-side sidebar draws it (Settings › Look › Space marks): a color dot, or
+// its leading emoji (Color); a colored square with its first letter or emoji (Letter). Theme colors can be too
+// pale under a white letter, so letters use one strong color per hue.
+// Space colors in pick order: new spaces take the least used, the space menu offers them all.
+const PALETTE = [["ansi6", "Cyan"], ["ansi3", "Yellow"], ["ansi4", "Blue"], ["ansi5", "Magenta"], ["ansi2", "Green"], ["ansi1", "Red"]];
+const STRONG = { ansi6: "#1b8a7e", ansi3: "#c8653a", ansi4: "#3f74d9", ansi5: "#7461e0", ansi2: "#2f8f55", ansi1: "#c24f84" };
+const RAIL_CELL = 32;
+const lettersOn = () => layoutOptions().space_marks === "letter";
+const markFill = (t, color) => color.startsWith("#") ? color : (lettersOn() && STRONG[color]) || t[color] || t.ansi6;
+const letterMark = (name, fill, size, text) => h_flex().size(size).flex_none().rounded(5).bg(fill)
+  .items_center().justify_center().text_size(text).font_bold().text_color("#ffffff").child(spaceAvatar(name));
 
 // A space speaks up only when something in it needs you.
 export function glyph(status) {
@@ -99,6 +108,7 @@ export default class Spaces extends View {
     this.scroll = ScrollHandle.new(); // the list's position: the active space is brought into view through it
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
+    this.machinesLoaded = false;
     this.folded = new Set(savedList("machines.folded"));
     this.machineOrder = readMachineOrder(localStorage.getItem("machines.order"));
     this.machinePress = null;
@@ -217,7 +227,13 @@ export default class Spaces extends View {
 
   refreshMachines(cx) {
     cx.spawn(async cx => {
-      try { const r = await hc(["machine", "ls", "--json"]); if (r.code === 0) this.machines = (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary); } catch {}
+      try {
+        const r = await hc(["machine", "ls", "--json"]);
+        if (r.code === 0) {
+          this.machines = (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary);
+          this.machinesLoaded = true;
+        }
+      } catch {}
       cx.notify();
     });
   }
@@ -483,11 +499,17 @@ export default class Spaces extends View {
   }
 
   // The space's right-click menu: AP's copy of Herdr's, with "Forward ports…" (space-menu mod). The
-  // menu and its ticket dialog get the space's ticket and terminals, which only this mod resolves.
+  // menu and its ticket dialog get the space's ticket and terminals, which only this mod resolves; its
+  // Color picker gets the swatches as this mod draws them and the space's current color.
   menu(w, terms, ticket) {
-    const target = { id: w.id, ticket, terminals: terms.map((term) => term.address) };
-    // A popup is as tall as its items; height is only the most.
-    openOverlay({ mod: "space-menu", kind: "popup", width: 200, height: 300, props: { tab: "space", target } });
+    const t = theme();
+    const target = {
+      id: w.id, ticket, terminals: terms.map((term) => term.address),
+      color: (shared("space.colors") ?? {})[w.id] ?? PALETTE[0][0],
+      swatches: PALETTE.map(([token, name]) => ({ token, name, fill: markFill(t, token) })),
+    };
+    // A popup is as tall as its items; height is only the most (room for the unfolded swatch row).
+    openOverlay({ mod: "space-menu", kind: "popup", width: 216, height: 340, props: { tab: "space", target } });
   }
 
   // Brings the hidden forward terminals in line with the saved port lists (see forwards.js): one
@@ -944,9 +966,11 @@ export default class Spaces extends View {
     const url = spaceUrl(terms);
     const forwards = (shared(FORWARDS_KEY) ?? {})[w.id];
     const ticket = spaceTicket(terms);
-    const colors = shared("space.colors") ?? {};
-    const color = colors[w.id] ?? "ansi6";
-    const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
+    const fill = markFill(t, (shared("space.colors") ?? {})[w.id] ?? "ansi6");
+    const letters = lettersOn();
+    const emoji = EMOJI.exec(w.name)?.[0];
+    const shown = displayName ?? w.name;
+    const label = emoji && !letters && !tree && shown.startsWith(emoji) ? shown.slice(emoji.length).trimStart() : shown;
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -954,7 +978,7 @@ export default class Spaces extends View {
       .h(rowHeight({ tree }))
       .flex_none()
       .justify_center()
-      .rounded(8)
+      .rounded(7)
       .when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
@@ -991,8 +1015,10 @@ export default class Spaces extends View {
           .items_center()
           .pl((tree ? 22 : 0) + (folder ? 14 : 0))
           .when(Boolean(tree), el => el.child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
-          .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(displayName ?? w.name))
+          .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
+          .when(!tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()
+            .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
+          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(label))
           .when(kids > 0 && this.repoFolded.has(g.repo), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(String(kids))))
           .child(div().flex_1())
           .when(Boolean(url), (el) => el.child(this.urlIcon(w, url, t)))
@@ -1005,32 +1031,45 @@ export default class Spaces extends View {
       );
   }
 
-  compact({ w, i }, t) {
-    return h_flex()
+  // The folded sidebar's cell: the same mark as the open list, a size up, with the status glyph in its corner.
+  compact({ w }, t) {
+    const fill = markFill(t, (shared("space.colors") ?? {})[w.id] ?? "ansi6");
+    const emoji = EMOJI.exec(w.name)?.[0];
+    return h_flex().flex_none().justify_center().child(h_flex()
       .id(`space-${w.id}`)
+      .relative()
+      .w(RAIL_CELL)
       .h(26)
-      .flex_none()
+      .rounded(6)
       .justify_center()
-      .gap(4)
-      .when(w.active, (el) => el.bg(t.raised))
-      .hover((s) => s.bg(t.hover))
+      .items_center()
+      .when(w.active, (el) => el.bg(t.selected))
+      .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
-      .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
-      .child(div().text_color(tone(t, w.status)).child(glyph(w.status)));
+      .tooltip(w.name)
+      .child(lettersOn() ? letterMark(w.name, fill, 18, 10.5)
+        : emoji ? div().text_size(14).child(emoji)
+        : div().size(12).rounded(4).bg(fill).opacity(w.active ? 1 : 0.75))
+      .child(div().absolute().right(2).text_size(10).text_color(tone(t, w.status)).child(glyph(w.status))));
   }
 
   render() {
     const t = theme();
     const collapsed = narrow();
-    const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
     const sp = spaces();
+    const ms = machines();
+    // Absent spaces can be on a machine whose layout has not loaded yet: forget their colors only once every
+    // known machine is connected and loaded, so colors don't reshuffle while a remote connects.
+    const settled = sp.length && this.machinesLoaded && ms.length && ms.every(m => m.layout === "ready")
+      && this.machines.every(m => m.state === "connected" && ms.some(slot => slot.name === m.name));
     const ids = new Set(sp.map(p => p.id));
-    const kept = Object.fromEntries(Object.entries(shared("space.colors") ?? {}).filter(([id]) => ids.has(id)));
-    let changed = Object.keys(kept).length !== Object.keys(shared("space.colors") ?? {}).length;
+    const saved = shared("space.colors") ?? {};
+    const kept = settled ? Object.fromEntries(Object.entries(saved).filter(([id]) => ids.has(id))) : { ...saved };
+    let changed = Object.keys(kept).length !== Object.keys(saved).length;
     for (const p of sp) {
       if (kept[p.id] || p.name === "~") continue;
       const uses = c => Object.values(kept).filter(v => v === c).length;
-      kept[p.id] = palette.reduce((best, c) => uses(c) < uses(best) ? c : best);
+      kept[p.id] = PALETTE.map(([c]) => c).reduce((best, c) => uses(c) < uses(best) ? c : best);
       changed = true;
     }
     if (changed) setShared("space.colors", kept);
@@ -1041,12 +1080,15 @@ export default class Spaces extends View {
       this.revealedAt = this.activeAt;
       if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
     }
-    return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
-      .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(11.5).text_color(t.dim)
-        .when(!collapsed, el => el.child("Spaces"))
-        .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
-          .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(14))))
-      .child(v_flex().id("spaces-scroll").flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
+    return v_flex().size_full().min_h(0).text_size(13)
+      .child(h_flex().h(30).flex_none().mt(1).px(8).mx(collapsed ? 0 : 8).items_center().text_size(11.5).font_medium().text_color(t.dim)
+        .when(collapsed, el => el.justify_center().px(0))
+        .when(!collapsed, el => el.justify_between().child("Spaces"))
+        .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(7).text_color(t.dim)
+          .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip("New space")
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(15))))
+      .child(v_flex().id("spaces-scroll").flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
         .when(!collapsed, el => el
           .on_hover((hovered, cx) => { if (!hovered) this.cancelMachinePress(cx); })

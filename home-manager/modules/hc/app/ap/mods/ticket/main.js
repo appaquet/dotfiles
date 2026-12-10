@@ -1,5 +1,5 @@
 // The dialog editing a space's ticket: one URL (a GitHub or Linear issue, any tracker). Enter saves it
-// as a `space.ticket` hc label on every terminal of the space, where spaces-status and tab-bar show it
+// as a `space.ticket` hc label on every terminal of the space, where spaces-status and tab-actions show it
 // as an icon and agents read it; an empty value removes it. Esc cancels. Opened from the space menu
 // with `props: { space, ticket, terminals }` (the terminal addresses spaces-status resolved).
 

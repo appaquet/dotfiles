@@ -1,6 +1,6 @@
-// Window status bar: machine, branch, agents count, Claude plan usage and the palette hint. A clone of the
-// shipped `workspace-status` with one added segment: one pill per Claude scope — personal and each scoped
-// instance — with what remains of the 5-hour and weekly limits and the weekly spend budget per remaining
+// Window status bar under the sheet: machine, branch, Claude plan usage and the palette hint. A clone of the
+// shipped `workspace-status` without its agent count (the sidebar's Agents heading shows it) and with one
+// added segment: one pill per Claude scope — personal and each scoped instance — with what remains of the 5-hour and weekly limits and the weekly spend budget per remaining
 // working day. The windows are merged per scope, not across scopes: personal and scoped instances share the dump,
 // and a scope's pill never shows another scope's numbers. A percentage turns amber at 25% of a window left and
 // red at 10% (color.js). The percentages come from the statusline payloads `tap.sh` saves here and on every machine
@@ -10,7 +10,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, agents, theme, run, window, keys, shared, setShared } from "herdr";
+import { spaces, theme, run, window, keys, shared, setShared } from "herdr";
 import { DAYS, resetText } from "./clock.js";
 import { tierOf } from "./color.js";
 import { WINDOWS, limits, ensureDataDir, prune } from "./data.js";
@@ -174,15 +174,11 @@ export default class WorkspaceStatus extends View {
     const t = theme();
     const space = spaces().find(s => s.active);
     this.recordShown(space);
-    const list = agents();
-    const needs = list.filter(a => a.status === "blocked").length;
     const usage = this.usageSegment(t);
     const label = (icon, text) => h_flex().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
-    return h_flex().size_full().px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
+    return h_flex().size_full().px(14).gap(16).items_center().bg(t.chrome).text_size(11.8).text_color(t.muted)
       .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
       .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))
-      .child(h_flex().gap(6).items_center().child(div().size(6).rounded(3).bg(t.dim)).child(`${list.length} ${list.length === 1 ? "agent" : "agents"}`)
-        .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`· ${needs} ${needs === 1 ? "needs" : "need"} you`))))
       .child(div().flex_1())
       .when(Boolean(usage), el => el.child(usage))
       .child(div().id("palette").text_color(t.dim).on_click(() => run("app.palette")).child(this.hint(t)));

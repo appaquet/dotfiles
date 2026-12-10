@@ -11,15 +11,15 @@ pkgs.runCommand "show-me-unit-check"
   }
   ''
     set -eu
-    mkdir -p suite/tab-bar suite/spaces-status
-    cp ${../app/ap/mods/tab-bar/show-me.js} suite/tab-bar/show-me.js
-    cp ${../app/ap/mods/tab-bar/show-me.test.js} suite/tab-bar/show-me.test.js
+    mkdir -p suite/tab-actions suite/spaces-status
+    cp ${../app/ap/mods/tab-actions/show-me.js} suite/tab-actions/show-me.js
+    cp ${../app/ap/mods/tab-actions/show-me.test.js} suite/tab-actions/show-me.test.js
     cp ${../app/ap/mods/spaces-status/show-me.js} suite/spaces-status/show-me.js
     cp ${../app/ap/mods/spaces-status/show-me.test.js} suite/spaces-status/show-me.test.js
     cd suite
 
     for f in show-me.js show-me.test.js; do
-      if ! cmp "tab-bar/$f" "spaces-status/$f"; then
+      if ! cmp "tab-actions/$f" "spaces-status/$f"; then
         echo "The two copies of $f differ; keep them byte-identical" >&2
         exit 1
       fi
