@@ -73,6 +73,41 @@
   text-decoration: none;
 }
 
+/* Segmented Rendered / Source switch; the raw link follows it. */
+.smd-view {
+  display: flex;
+  flex: none;
+  margin-left: auto;
+}
+
+.smd-view[hidden] {
+  display: none;
+}
+
+.smd-view .smd-btn {
+  color: var(--smd-muted);
+  text-decoration: none;
+}
+
+.smd-view .smd-btn:first-child {
+  border-radius: 0.4rem 0 0 0.4rem;
+}
+
+.smd-view .smd-btn:last-child {
+  margin-left: -1px;
+  border-radius: 0 0.4rem 0.4rem 0;
+}
+
+.smd-view .smd-btn[aria-current="true"] {
+  border-color: var(--smd-accent);
+  background: rgba(45, 212, 191, 0.14);
+  color: var(--smd-accent);
+}
+
+.smd-view:not([hidden]) + .smd-raw {
+  margin-left: 0;
+}
+
 .smd-path {
   font-family: var(--smd-mono);
   font-size: 0.82rem;
@@ -835,6 +870,26 @@ body:has(.smfb-drawer.smfb-open) :is(.smd-outline-frame, .smd-outlinetoggle) {
 
   .smd-path {
     display: none;
+  }
+
+  /* Compact buttons leave the title room beside the view link. */
+  .smd-top {
+    gap: 0.4rem;
+  }
+
+  .smd-top .smd-btn {
+    padding-inline: 0.5rem;
+    font-size: 0.8rem;
+  }
+
+  /* The switch shrinks to one button that opens the other view. */
+  .smd-view .smd-btn[aria-current="true"] {
+    display: none;
+  }
+
+  .smd-view .smd-btn:is(:first-child, :last-child) {
+    margin-left: 0;
+    border-radius: 0.4rem;
   }
 }
 

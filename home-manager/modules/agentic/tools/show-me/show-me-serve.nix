@@ -13,6 +13,7 @@ let
     cp ${./show-me-docs-tree.js} $out/docs-tree.js
     cp ${./show-me-docs-changes.js} $out/docs-changes.js
     cp ${./show-me-docs-kind.js} $out/docs-kind.js
+    cp ${./show-me-docs-highlight.js} $out/docs-highlight.js
     cp ${./show-me-docs.css} $out/docs.css
     cp ${./show-me-feedback.js} $out/feedback.js
     cp ${./show-me-feedback.css} $out/feedback.css

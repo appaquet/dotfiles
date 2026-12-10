@@ -26,6 +26,8 @@ pkgs.runCommand "show-me-kit-check"
     cp ${../tools/show-me/show-me-docs-changes.test.mjs} suite/show-me-docs-changes.test.mjs
     cp ${../tools/show-me/show-me-docs-kind.js} suite/show-me-docs-kind.js
     cp ${../tools/show-me/show-me-docs-kind.test.mjs} suite/show-me-docs-kind.test.mjs
+    cp ${../tools/show-me/show-me-docs-highlight.js} suite/show-me-docs-highlight.js
+    cp ${../tools/show-me/show-me-docs-highlight.test.mjs} suite/show-me-docs-highlight.test.mjs
     cp ${../tools/show-me/show-me-serve.ts} suite/show-me-serve.ts
     cp ${../tools/show-me/show-me-serve.test.ts} suite/show-me-serve.test.ts
     cd suite

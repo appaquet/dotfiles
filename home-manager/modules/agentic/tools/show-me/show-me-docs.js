@@ -20,6 +20,7 @@ import {
   visiblePaths,
 } from "/_show-me/docs-changes.js";
 import { TEXT_SIZE_LIMIT, fileKind, kindMarker, looksLikeText } from "/_show-me/docs-kind.js";
+import { highlightElement, languageForCode, languageForPath } from "/_show-me/docs-highlight.js";
 
 const RESERVED_PREFIX = "/_show-me/";
 const TREE_ENDPOINT = "/_show-me/tree";
@@ -44,6 +45,8 @@ const els = {
   main: document.querySelector(".smd-main"),
   path: document.querySelector(".smd-path"),
   raw: document.querySelector(".smd-raw"),
+  viewSwitch: document.querySelector(".smd-view"),
+  viewLinks: document.querySelectorAll(".smd-view a"),
   state: document.querySelector(".smd-state"),
   doc: document.querySelector(".smd-doc"),
 };
@@ -60,6 +63,7 @@ const reader = {
   root: { id: "unknown", label: "Docs" },
   paths: [],
   currentPath: "",
+  currentSearch: "",
   token: 0,
   abort: null,
   feedback: null,
@@ -120,7 +124,7 @@ async function start() {
   window.addEventListener("popstate", () => {
     // The browser also fires popstate when only the fragment changes, so a
     // same-document fragment must scroll instead of refetching the document.
-    if (location.pathname.replace(/^\/+/, "") === reader.currentPath) {
+    if (location.pathname.replace(/^\/+/, "") === reader.currentPath && location.search === reader.currentSearch) {
       scrollToFragment(location.hash);
       return;
     }
@@ -177,14 +181,17 @@ async function showDocument(target, { push }) {
   }
   if (token !== reader.token) return;
   reader.currentPath = url.pathname.replace(/^\/+/, "");
+  reader.currentSearch = url.search;
   els.path.textContent = url.pathname;
   els.raw.href = rawHref(url.pathname);
+  updateViewSwitch(url);
   document.title = `${fileName(url.pathname)} · ${reader.root.label}`;
 
   if (content.view !== "markdown") {
     reader.feedback?.setTargets([]);
     renderFile(content, url);
     setState(null, "");
+    if (content.view === "text") void highlightElement(els.doc.querySelector(".smd-text"), languageForPath(url.pathname), { signal: abort.signal });
   } else if (content.text.trim() === "") {
     setState("empty", "This document is empty.");
     reader.feedback?.setTargets([]);
@@ -194,6 +201,7 @@ async function showDocument(target, { push }) {
     // navigation that started meanwhile owns the DOM now.
     if (token !== reader.token) return;
     setState(null, "");
+    highlightCodeBlocks(abort.signal);
   }
 
   renderTree();
@@ -210,7 +218,8 @@ async function showDocument(target, { push }) {
  */
 async function loadFile(url, signal) {
   const kind = fileKind(url.pathname);
-  const needsBody = kind === "markdown" || kind === "text" || kind === "unknown";
+  const source = wantsSource(url);
+  const needsBody = kind === "markdown" || kind === "text" || kind === "unknown" || source;
   const response = await fetch(rawHref(url.pathname), {
     method: needsBody ? "GET" : "HEAD",
     cache: "no-store",
@@ -226,7 +235,7 @@ async function loadFile(url, signal) {
     return info;
   }
 
-  if (kind === "markdown") return { ...info, view: "markdown", text: await response.text() };
+  if (kind === "markdown" && !source) return { ...info, view: "markdown", text: await response.text() };
   if (!needsBody) return { ...info, view: kind === "binary" ? "info" : kind };
   if (info.size > TEXT_SIZE_LIMIT) {
     await response.body?.cancel();
@@ -469,6 +478,17 @@ function buildSections() {
 
   els.doc.replaceChildren(fragment);
   return targets;
+}
+
+/**
+ * Colours the fenced code blocks of the rendered document. Blocks colour
+ * independently and in the background, so reading never waits on them.
+ */
+function highlightCodeBlocks(signal) {
+  for (const code of els.doc.querySelectorAll("pre > code")) {
+    const language = languageForCode(code);
+    if (language) void highlightElement(code, language, { signal });
+  }
 }
 
 /** Renders every non-Markdown viewer into the document area. */
@@ -855,6 +875,33 @@ function warnAboutUnsavedComments(event) {
   if (reader.feedback.getComments().length === 0) return;
   event.preventDefault();
   event.returnValue = "";
+}
+
+// --- source view ---
+
+/** Whether the URL asks for the source of a Markdown or HTML file; other kinds ignore it. */
+function wantsSource(url) {
+  return url.searchParams.get("view") === "source" && hasSourceView(url.pathname);
+}
+
+function hasSourceView(pathname) {
+  const kind = fileKind(pathname);
+  return kind === "markdown" || kind === "html";
+}
+
+/** Shows the Rendered / Source switch for Markdown and HTML files, marking the active view. */
+function updateViewSwitch(url) {
+  els.viewSwitch.hidden = !hasSourceView(url.pathname);
+  const source = wantsSource(url);
+
+  for (const link of els.viewLinks) {
+    const target = new URL(url.pathname, location.origin);
+    if (link.dataset.view === "source") target.searchParams.set("view", "source");
+    link.href = target.pathname + target.search;
+
+    if ((link.dataset.view === "source") === source) link.setAttribute("aria-current", "true");
+    else link.removeAttribute("aria-current");
+  }
 }
 
 // --- helpers ---

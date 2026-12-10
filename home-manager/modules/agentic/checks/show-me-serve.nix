@@ -277,6 +277,7 @@ pkgs.runCommand "show-me-serve-check"
       expect_served "$base/_show-me/feedback.js" 'mountFeedback' "The shared feedback asset was not served."
       expect_served "$base/_show-me/feedback-auto.js" 'data-target-id' "The one-line feedback entry was not served."
       expect_served "$base/_show-me/docs-kind.js" 'fileKind' "The reader's file kind module was not served."
+      expect_served "$base/_show-me/docs-highlight.js" 'highlightElement' "The reader's syntax colouring module was not served."
 
       # The diagram runtime is packaged the same way, so both serving paths share it.
       expect_served "$base/_show-me/diagrams.js" 'mountDiagrams' "The diagram runtime was not served."

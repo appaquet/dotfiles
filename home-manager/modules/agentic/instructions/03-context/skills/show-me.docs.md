@@ -11,7 +11,12 @@
 * `/` and directory URLs return a generated index with ordinary links to files and subdirectories. The index stays an index even when the directory holds `index.html`; link `/index.html` explicitly to open that file.
 * A browser opening any file URL gets the reader: the live file in a viewer for its type, a left-hand tree of every readable file beneath the serving root, and shared comments on Markdown documents. Markdown is rendered; HTML and PDF show in a frame; images show inline; text and code show with line numbers; anything else shows its size and type with links to open or download it.
 * `?raw=1`, and every request that does not ask for an HTML page (an artifact's CSS, scripts and images, `fetch`, `curl`), returns the file unchanged with its own content type. Link `<file>?raw=1` to open a file outside the reader.
-* A code fence whose language is `mermaid` renders as a diagram in the document; every other fence keeps its code-block rendering.
+* A code fence whose language is `mermaid` renders as a diagram in the document; every other fence is a code block.
+
+### Code and source
+
+* Fenced code with a known language (` ```rust `, ` ```ts `, ` ```sh `, ...) and text files of a known language (by extension, or by name such as `Dockerfile`) are coloured. Blocks with no language or an unknown one stay plain. Colours load after the text shows, so a very large file or an offline browser shows plain text.
+* Markdown and HTML files have a Rendered / Source switch in the header. Source shows the file as coloured text with line numbers and no comments. Link `<file>?view=source` to send the user straight to it; Rendered is the default.
 
 ### Scope
 
