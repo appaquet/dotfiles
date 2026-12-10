@@ -46,6 +46,8 @@ let
     '';
   };
 
+  bundle = import ../tools/show-me/build.nix { inherit pkgs; };
+
   testShowMeServe = pkgs.callPackage ../tools/show-me/show-me-serve.nix {
     pkgs = pkgs // {
       cloudflared = fakeCloudflared;
@@ -127,6 +129,11 @@ pkgs.runCommand "show-me-serve-check"
       grep -q -- "$marker" "$TMPDIR/body" || fail "$message"
     }
 
+    # The reader shell and the includes load every library from the bundle, never a CDN.
+    if grep -rlE 'cdn\.jsdelivr\.net|esm\.sh' ${bundle.assets} >"$TMPDIR/cdn-files"; then
+      fail "The built assets reference a CDN: $(cat "$TMPDIR/cdn-files")"
+    fi
+
     # Help and argument handling never start a server.
     "${testShowMeServe}/bin/show-me-serve" --help >"$TMPDIR/help.log" 2>&1
     grep -q 'Usage: show-me-serve \[--public\] \[--port <port>\] \[directory\]' "$TMPDIR/help.log" || fail "The help output does not show the usage line."
@@ -138,7 +145,7 @@ pkgs.runCommand "show-me-serve-check"
     "${testShowMeServe}/bin/show-me-serve" -h >"$TMPDIR/short-help.log" 2>&1
     grep -q 'Usage: show-me-serve' "$TMPDIR/short-help.log" || fail "The short help flag did not print the usage line."
 
-    if process_is_running 'show-me-serve.ts'; then
+    if process_is_running 'server/serve.ts'; then
       fail "The help path left a server process behind."
     fi
 
@@ -274,21 +281,31 @@ pkgs.runCommand "show-me-serve-check"
         expect_contains "$changes" '"files":\[{"path":"agent.txt","status":"added"}\]' "The packaged changes route did not report the unreviewed file: $changes"
       fi
 
+      # The bundle's public entries and stylesheets keep stable names under the reserved namespace.
+      expect_served "$base/_show-me/main.js" 'smd-text-line' "The reader bundle was not served."
       expect_served "$base/_show-me/feedback.js" 'mountFeedback' "The shared feedback asset was not served."
       expect_served "$base/_show-me/feedback-auto.js" 'data-target-id' "The one-line feedback entry was not served."
-      expect_served "$base/_show-me/docs-kind.js" 'fileKind' "The reader's file kind module was not served."
-      expect_served "$base/_show-me/docs-highlight.js" 'highlightElement' "The reader's syntax colouring module was not served."
-
-      # The diagram runtime is packaged the same way, so both serving paths share it.
-      expect_served "$base/_show-me/diagrams.js" 'mountDiagrams' "The diagram runtime was not served."
-      expect_served "$base/_show-me/diagrams-auto.js" 'mountDiagrams' "The one-line diagram entry was not served."
+      expect_served "$base/_show-me/docs.css" 'smd-' "The reader stylesheet was not served."
+      expect_served "$base/_show-me/feedback.css" 'smfb' "The feedback stylesheet was not served."
       expect_served "$base/_show-me/diagrams.css" 'smdg' "The diagram stylesheet was not served."
+
+      # The diagram include reaches the diagram runtime through a content-hashed chunk.
+      expect_served "$base/_show-me/diagrams-auto.js" 'DOMContentLoaded' "The one-line diagram entry was not served."
+      diagrams_chunk=$(grep -oE 'chunk-[A-Za-z0-9]+\.js' "$TMPDIR/body" | head -n 1)
+      [ -n "$diagrams_chunk" ] || fail "The one-line diagram entry imports no chunk."
+      expect_served "$base/_show-me/$diagrams_chunk" 'smdg-diagram-' "The diagram runtime chunk was not served."
+
+      # The reader's helper modules are bundled, not separate URLs.
+      for retired in docs.js docs-kind.js docs-highlight.js diagrams.js; do
+        status=$(curl -sS -o /dev/null -w '%{http_code}' "$base/_show-me/$retired")
+        [ "$status" = 404 ] || fail "The retired asset $retired answered $status instead of 404."
+      done
 
       if [ "$mode" != "public" ] && process_is_running cloudflared; then
         fail "The command started cloudflared without --public."
       fi
 
-      process_is_running 'show-me-serve.ts' || fail "The running server was not visible to the process check."
+      process_is_running 'server/serve.ts' || fail "The running server was not visible to the process check."
 
       kill -TERM "$tool_pid"
       wait "$tool_pid" 2>/dev/null || true
@@ -298,7 +315,7 @@ pkgs.runCommand "show-me-serve-check"
         exit 1
       fi
 
-      if process_is_running 'show-me-serve.ts' || process_is_running cloudflared; then
+      if process_is_running 'server/serve.ts' || process_is_running cloudflared; then
         echo "A child process survived termination." >&2
         exit 1
       fi

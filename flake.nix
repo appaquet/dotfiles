@@ -103,6 +103,8 @@
                 pkgs.bun
                 pkgs.just
                 pkgs.nixfmt
+                pkgs.nodejs
+                pkgs.typescript
                 pkgs.nvd
               ];
             };

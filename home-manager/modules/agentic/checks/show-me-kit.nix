@@ -1,36 +1,51 @@
 { pkgs }:
 
-# Regression tests for the shared feedback component. The suite imports the module
-# directly, so it needs neither a browser nor the packaged skill tree. The server tests
-# build jj fixture repositories, so jj and the jj-utils commands are on PATH.
+# Type check and unit tests of show-me's browser modules, includes and server.
+# The type check runs each tsconfig project (browser, browser tests, server)
+# against the locked npm dependencies. The browser suites import their modules
+# directly, so they need neither a browser nor the bundle. The server tests build
+# jj fixture repositories, so jj and the jj-utils commands are on PATH.
+let
+  inherit (pkgs) lib;
+
+  bundle = import ../tools/show-me/build.nix { inherit pkgs; };
+
+  src = lib.fileset.toSource {
+    root = ../tools/show-me;
+    fileset = lib.fileset.unions [
+      ../tools/show-me/web
+      ../tools/show-me/includes
+      ../tools/show-me/server
+      (lib.fileset.fileFilter (
+        file: lib.hasPrefix "tsconfig" file.name && file.hasExt "json"
+      ) ../tools/show-me)
+    ];
+  };
+in
 pkgs.runCommand "show-me-kit-check"
   {
     nativeBuildInputs = [
       pkgs.bun
       pkgs.jujutsu
+      pkgs.typescript
       (import ../../git/jj-utils.nix { inherit pkgs; })
     ];
   }
   ''
     set -eu
-    mkdir suite
-    cp ${../tools/show-me/show-me-feedback.js} suite/show-me-feedback.js
-    cp ${../tools/show-me/show-me-feedback.test.mjs} suite/show-me-feedback.test.mjs
-    cp ${../tools/show-me/show-me-diagrams.js} suite/show-me-diagrams.js
-    cp ${../tools/show-me/show-me-diagrams.test.mjs} suite/show-me-diagrams.test.mjs
-    cp ${../tools/show-me/show-me-docs-width.js} suite/show-me-docs-width.js
-    cp ${../tools/show-me/show-me-docs-width.test.mjs} suite/show-me-docs-width.test.mjs
-    cp ${../tools/show-me/show-me-docs-tree.js} suite/show-me-docs-tree.js
-    cp ${../tools/show-me/show-me-docs-tree.test.mjs} suite/show-me-docs-tree.test.mjs
-    cp ${../tools/show-me/show-me-docs-changes.js} suite/show-me-docs-changes.js
-    cp ${../tools/show-me/show-me-docs-changes.test.mjs} suite/show-me-docs-changes.test.mjs
-    cp ${../tools/show-me/show-me-docs-kind.js} suite/show-me-docs-kind.js
-    cp ${../tools/show-me/show-me-docs-kind.test.mjs} suite/show-me-docs-kind.test.mjs
-    cp ${../tools/show-me/show-me-docs-highlight.js} suite/show-me-docs-highlight.js
-    cp ${../tools/show-me/show-me-docs-highlight.test.mjs} suite/show-me-docs-highlight.test.mjs
-    cp ${../tools/show-me/show-me-serve.ts} suite/show-me-serve.ts
-    cp ${../tools/show-me/show-me-serve.test.ts} suite/show-me-serve.test.ts
+    cp -r ${src} suite
+    chmod -R u+w suite
     cd suite
+    ln -s ${bundle.nodeModules}/node_modules node_modules
+
+    for project in tsconfig.web.json tsconfig.web-test.json tsconfig.server.json; do
+      if ! tsc -p "$project" >typecheck.out 2>&1; then
+        echo "Type check failed for $project" >&2
+        cat typecheck.out >&2
+        exit 1
+      fi
+    done
+
     if ! HOME=$TMPDIR bun test >unit.out 2>&1; then
       cat unit.out >&2
       exit 1

@@ -19,3 +19,5 @@ secrets/
 /dotblip/
 harness/
 nixantic/
+node_modules/
+/home-manager/modules/agentic/tools/show-me/.dev/

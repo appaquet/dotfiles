@@ -1,0 +1,20 @@
+{
+  "name": "show-me",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bundle": "bun build --splitting --format esm --target browser --minify --entry-naming '[name].[ext]' --chunk-naming 'chunk-[hash].[ext]' web/main.ts web/comments/feedback.ts includes/diagrams-auto.ts includes/feedback-auto.ts"
+  },
+  "dependencies": {
+    "@shikijs/core": "4.6.1",
+    "@shikijs/engine-javascript": "4.6.1",
+    "@shikijs/langs": "4.6.1",
+    "@shikijs/themes": "4.6.1",
+    "dompurify": "3.4.17",
+    "marked": "18.1.2",
+    "mermaid": "12.3.0"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.4"
+  }
+}

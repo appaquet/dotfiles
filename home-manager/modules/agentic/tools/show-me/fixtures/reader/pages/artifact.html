@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fixture artifact</title>
+  <link rel="stylesheet" href="artifact.css">
+  <script type="module" src="/_show-me/diagrams-auto.js"></script>
+  <script type="module" src="/_show-me/feedback-auto.js"></script>
+</head>
+<body>
+  <main>
+    <section data-target-id="intro" data-target-label="Intro">
+      <h1>Fixture artifact</h1>
+      <p>A bare HTML artifact with both includes. Select text to comment on it.</p>
+      <img src="../assets/pixel.png" alt="pixel" width="96" height="64">
+    </section>
+    <section data-target-id="flow" data-target-label="Flow">
+      <h2>Flow</h2>
+      <pre class="mermaid">
+flowchart TD
+  A[Start] --> B{Choice}
+  B -->|yes| C[Done]
+  B -->|no| A
+      </pre>
+    </section>
+    <section data-target-id="links" data-target-label="Links">
+      <h2>Links</h2>
+      <p><a href="../docs/nested/deep/guide.md">Markdown guide</a> | <a href="controller.html">Controller page</a> | <a href="../src/main.rs">Rust file</a></p>
+    </section>
+  </main>
+</body>
+</html>

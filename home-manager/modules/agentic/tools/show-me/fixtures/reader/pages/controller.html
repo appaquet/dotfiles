@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fixture controller</title>
+  <link rel="stylesheet" href="/_show-me/feedback.css">
+  <style>body { font-family: system-ui, sans-serif; padding: 1.5rem; } .t { margin: 1rem 0; }</style>
+</head>
+<body>
+  <main>
+    <h1>Controller page</h1>
+    <p id="status">starting</p>
+    <p class="t" id="one">First target paragraph.</p>
+    <p class="t" id="two">Second target paragraph.</p>
+    <button id="open">Open drawer</button>
+  </main>
+  <script type="module">
+    import { mountFeedback } from "/_show-me/feedback.js";
+    const feedback = mountFeedback({
+      root: document.querySelector("main"),
+      artifact: "fixture-controller",
+      title: "Comments",
+      onNavigate: ({ targetId }) => document.getElementById(targetId)?.scrollIntoView(),
+    });
+    feedback.setTargets([
+      { id: "one", label: "One", sourceId: "controller", sourceLabel: "Controller", element: document.getElementById("one") },
+      { id: "two", label: "Two", sourceId: "controller", sourceLabel: "Controller", element: document.getElementById("two") },
+    ]);
+    document.getElementById("open").addEventListener("click", () => feedback.openDrawer());
+    document.getElementById("status").textContent = "mounted, persistent=" + feedback.isPersistent();
+  </script>
+</body>
+</html>

@@ -129,6 +129,42 @@ agent-build:
     nix build --out-link result ".#agent-instructions"
     echo "result -> $(readlink result)"
 
+# Serve a root with show-me from the working tree, rebuilding its bundle on change (port 0: any free)
+show-me-dev root="." port="0":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=$(cd "{{ invocation_directory() }}" && cd "{{ root }}" && pwd -P)
+    cd home-manager/modules/agentic/tools/show-me
+
+    if [[ ! package-lock.json -ot node_modules/.package-lock.json ]]; then
+      npm ci
+    fi
+
+    # Static files are linked, not copied, so an edit shows on the next reload.
+    out=.dev/assets
+    rm -rf "$out"
+    mkdir -p "$out"
+    ln -s "$PWD"/web/*.css "$out/"
+    ln -s "$PWD/web/index.html" "$out/docs.html"
+
+    bun run bundle --outdir "$out" --watch &
+    watcher=$!
+    trap 'kill "$watcher"' EXIT
+
+    # Serve only once the first bundle exists, so the reader never loads a half-built page.
+    for _ in $(seq 1 240); do
+      [[ -f "$out/main.js" ]] && break
+      kill -0 "$watcher" 2>/dev/null || break
+      sleep 0.25
+    done
+    if [[ ! -f "$out/main.js" ]]; then
+      echo "show-me-dev: the bundle never wrote $out/main.js (waited 60s or the watcher exited)" >&2
+      exit 1
+    fi
+
+    # --dev: hashed chunks are rewritten in place, so none may be cached as immutable.
+    bun server/serve.ts --root "$root" --port "{{ port }}" --assets "$out" --dev
+
 home-check:
     ./x home check
 

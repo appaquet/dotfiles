@@ -3,25 +3,16 @@
 let
   jjUtils = import ../../../git/jj-utils.nix { inherit pkgs; };
 
-  # Reader shell and shared feedback assets are immutable runtime data served
-  # under the server's reserved namespace, never regenerated per review.
-  assets = pkgs.runCommand "show-me-assets" { } ''
-    mkdir -p $out
-    cp ${./show-me-docs.html} $out/docs.html
-    cp ${./show-me-docs.js} $out/docs.js
-    cp ${./show-me-docs-width.js} $out/docs-width.js
-    cp ${./show-me-docs-tree.js} $out/docs-tree.js
-    cp ${./show-me-docs-changes.js} $out/docs-changes.js
-    cp ${./show-me-docs-kind.js} $out/docs-kind.js
-    cp ${./show-me-docs-highlight.js} $out/docs-highlight.js
-    cp ${./show-me-docs.css} $out/docs.css
-    cp ${./show-me-feedback.js} $out/feedback.js
-    cp ${./show-me-feedback.css} $out/feedback.css
-    cp ${./show-me-feedback-auto.js} $out/feedback-auto.js
-    cp ${./show-me-diagrams.js} $out/diagrams.js
-    cp ${./show-me-diagrams-auto.js} $out/diagrams-auto.js
-    cp ${./show-me-diagrams.css} $out/diagrams.css
-  '';
+  # Reader shell, includes and stylesheets: immutable runtime data served under
+  # the server's reserved namespace, never regenerated per review.
+  bundle = import ./build.nix { inherit pkgs; };
+
+  # The fileset holds server/ only, without its tests so editing them does not
+  # rebuild the wrapper. It must grow when the server imports another folder.
+  serverSrc = pkgs.lib.fileset.toSource {
+    root = ./.;
+    fileset = pkgs.lib.fileset.difference ./server ./server/serve.test.ts;
+  };
 in
 pkgs.writeShellApplication {
   name = "show-me-serve";
@@ -178,7 +169,7 @@ pkgs.writeShellApplication {
           continue
         fi
 
-        bun ${./show-me-serve.ts} --root "$root" --port "$port" --assets ${assets} >"$server_log" 2>&1 &
+        bun ${serverSrc}/server/serve.ts --root "$root" --port "$port" --assets ${bundle.assets} >"$server_log" 2>&1 &
         server_pid=$!
 
         if wait_for_port "$port"; then
@@ -204,7 +195,7 @@ pkgs.writeShellApplication {
         exit 1
       fi
 
-      bun ${./show-me-serve.ts} --root "$root" --port "$port" --assets ${assets} >"$server_log" 2>&1 &
+      bun ${serverSrc}/server/serve.ts --root "$root" --port "$port" --assets ${bundle.assets} >"$server_log" 2>&1 &
       server_pid=$!
 
       if wait_for_port "$port"; then

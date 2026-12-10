@@ -1,0 +1,9 @@
+:root {
+  --accent: #3b82f6;
+}
+
+.card {
+  color: var(--accent);
+  padding: 1rem 2rem;
+  border: 1px solid rgb(0 0 0 / 20%);
+}
