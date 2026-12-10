@@ -50,6 +50,11 @@ what, the nixantic change workflow (clone, `path:` override, no-push), and valid
 `./nixantic` clones are workspace-relative: work in the clone of the jj workspace you are in
 (`home-manager/modules/agentic/AGENTS.md`, Nixantic section, for the workflow).
 
+## Herdr
+
+Load the `herdr-app` skill before any work on Herdr (`home-manager/modules/hc/`, herdr-app mods, layouts,
+themes, keys or settings): it holds where AP's Herdr files live and how they reach the running app.
+
 ## Module Layout
 
 For modules that declare options (examples: `home-manager/modules/hc/`, `home-manager/modules/agentic/pi/`):

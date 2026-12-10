@@ -64,6 +64,8 @@ in
     ./space-url-module.nix
   ];
 
+  dotfiles.herdr-app.package = inputs'.llm-agents.packages.herdr-app;
+
   # Look: applied live by the app, and only to layouts that leave fonts unset.
   dotfiles.herdr-app.settings = {
     font = "FiraCode Nerd Font";
@@ -200,7 +202,6 @@ in
   home.packages = [
     pkgs.rodeo # TUI client for hc
     inputs'.llm-agents.packages.herdr-core
-    inputs'.llm-agents.packages.herdr-app
     (import ./space-ticket.nix { inherit pkgs; })
   ];
 }

@@ -9,44 +9,9 @@ let
   cfg = config.dotfiles.herdr-app;
   jsonFormat = pkgs.formats.json { };
 
-  # Names the app ships and rewrites on start (non-layout keys of installed.json, verified against herdr-app 0.1.20).
-  # A managed entry with one of these names would be renamed or overwritten by the app. Refresh
-  # when a new herdr-app version ships more mods, layouts or themes.
-  shippedMods = [
-    "agents"
-    "changes"
-    "confirm"
-    "files"
-    "help"
-    "machine-add"
-    "menu"
-    "new-menu"
-    "pane"
-    "peek"
-    "picker"
-    "prompt"
-    "sheet-pane"
-    "sheet-side"
-    "sheet-tabs"
-    "spaces"
-    "tabs"
-    "terminals-bar"
-    "terminals-pane"
-    "toast"
-    "win98"
-    "workspace-chrome"
-    "workspace-status"
-    "worktree"
-  ];
-  shippedLayouts = [
-    "main"
-    "terminals"
-    "win98"
-  ];
-  shippedThemes = [
-    "atom-one-dark"
-    "win98"
-  ];
+  # Names the app ships and rewrites on start, and the herdr-app version they were verified against.
+  # A managed entry with one of these names would be renamed or overwritten by the app.
+  shipped = import ./shipped.nix;
 
   clashes = shipped: managed: lib.filter (name: lib.elem name shipped) (lib.attrNames managed);
   assertNoShipped = kind: shipped: managed: {
@@ -56,6 +21,15 @@ let
 in
 {
   options.dotfiles.herdr-app = {
+    package = lib.mkOption {
+      type = lib.types.nullOr lib.types.package;
+      default = null;
+      description = ''
+        The herdr-app package to install. A home build warns when its version differs from the version the
+        own mods, layouts, keymap and reserved names were last verified against (`shipped.nix`).
+      '';
+    };
+
     settings = lib.mkOption {
       type = lib.types.submodule {
         freeformType = jsonFormat.type;
@@ -105,10 +79,18 @@ in
   };
 
   config = {
+    home.packages = lib.optional (cfg.package != null) cfg.package;
+
+    warnings = lib.optional (cfg.package != null && cfg.package.version != shipped.version) ''
+      herdr-app is ${cfg.package.version}, but the own Herdr mods, layouts and keymap were verified against
+      ${shipped.version} (home-manager/modules/hc/shipped.nix). Run the herdr-update-check skill to see what
+      the shipped layouts and mods changed.
+    '';
+
     assertions = [
-      (assertNoShipped "mods" shippedMods cfg.mods)
-      (assertNoShipped "layouts" shippedLayouts cfg.layouts)
-      (assertNoShipped "themes" shippedThemes cfg.themes)
+      (assertNoShipped "mods" shipped.mods cfg.mods)
+      (assertNoShipped "layouts" shipped.layouts cfg.layouts)
+      (assertNoShipped "themes" shipped.themes cfg.themes)
     ];
 
     xdg.configFile = {

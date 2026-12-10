@@ -159,3 +159,8 @@ nixantic-clone:
         jj git init --colocate
         jj b track main@origin
     fi
+
+# Report what shipped herdr-app layouts, mods and keymap changed since AP's clones were taken:
+# `just herdr-drift [version]` (default: the pinned herdr-app). Used by the herdr-update-check skill.
+herdr-drift *version:
+    @home-manager/modules/hc/herdr-drift.sh {{ version }}

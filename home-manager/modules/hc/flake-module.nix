@@ -4,8 +4,12 @@
   dotfiles.agentic.instructionModules = [ ./skills.nix ];
 
   perSystem =
-    { pkgs, ... }:
+    { pkgs, inputs', ... }:
     {
+      checks.herdr-shipped-names = import ./checks/herdr-shipped-names.nix {
+        inherit pkgs;
+        inherit (inputs'.llm-agents.packages) herdr-app;
+      };
       checks.hc-space-url-hook = import ./checks/hc-space-url-hook.nix { inherit pkgs; };
       checks.port-forward-unit = import ./checks/port-forward-unit.nix { inherit pkgs; };
       checks.show-me-unit = import ./checks/show-me-unit.nix { inherit pkgs; };
