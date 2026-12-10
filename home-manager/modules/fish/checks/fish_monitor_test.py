@@ -90,7 +90,9 @@ def case_wrapper_usage(monitor_fish):
 
 def case_fg_resumes_same_job_with_input(monitor_fish):
     with Fish(monitor_fish) as f:
-        f.start("sh -c 'echo PID1=$$; echo RE\"\"ADY; read x; echo GOT=$x PID2=$$; exit 4'")
+        # Wait for the input line with head -n 1: bash's read builtin may not resume
+        # after the job is suspended and continued.
+        f.start("sh -c 'echo PID1=$$; echo RE\"\"ADY; x=$(head -n 1); echo GOT=$x PID2=$$; exit 4'")
         f.suspend()
         f.send(b"monitor fg\r")
         f.expect(b"to foreground")
@@ -269,10 +271,16 @@ class Fish:
             pass
         try:
             os.kill(self.pid, signal.SIGKILL)
+        except (ProcessLookupError, ChildProcessError):
+            pass
+        # Close the pty master before reaping. A killed session leader with a
+        # controlling tty can block in kernel teardown while the master is still
+        # open (notably after a foreground job handoff), deadlocking waitpid.
+        os.close(self.fd)
+        try:
             os.waitpid(self.pid, 0)
         except (ProcessLookupError, ChildProcessError):
             pass
-        os.close(self.fd)
 
     def send(self, data):
         os.write(self.fd, data)

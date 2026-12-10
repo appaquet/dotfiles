@@ -85,9 +85,10 @@ function __monitor_select_job
     end
 end
 
-# Prints the IDs of stopped jobs. `jobs` output is tab-separated: ID, group, CPU, state, command.
+# Prints the IDs of stopped jobs. `jobs` output is tab-separated: ID, group, [CPU,] state, command;
+# the CPU column only exists on Linux (fish reads /proc for it), so it is optional here.
 function __monitor_stopped_jobs
-    LC_ALL=C jobs 2>/dev/null | string match -rg '^(\d+)\t[^\t]*\t[^\t]*\tstopped\t'
+    LC_ALL=C jobs 2>/dev/null | string match -rg '^(\d+)\t[^\t]*\t(?:[^\t]*\t)?stopped\t'
 end
 
 function __monitor_start
