@@ -1,6 +1,6 @@
 { pkgs }:
 
-# Type check and unit tests of show-me's browser modules, includes and server.
+# Type check and unit tests of show-me's browser modules, includes, server and shared code.
 # The type check runs each tsconfig project (browser, browser tests, server)
 # against the locked npm dependencies. The browser suites import their modules
 # directly, so they need neither a browser nor the bundle. The server tests build
@@ -15,7 +15,9 @@ let
     fileset = lib.fileset.unions [
       ../tools/show-me/web
       ../tools/show-me/includes
+      ../tools/show-me/cli
       ../tools/show-me/server
+      ../tools/show-me/shared
       (lib.fileset.fileFilter (
         file: lib.hasPrefix "tsconfig" file.name && file.hasExt "json"
       ) ../tools/show-me)

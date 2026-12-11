@@ -1,17 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import type { StorageLike } from "../storage.ts";
-import {
-  type FeedbackComment,
-  createComment,
-  createCommentId,
-  formatExport,
-  isExcludedNode,
-  normalizeDraft,
-  normalizeRecord,
-  readDraft,
-  resolveTarget,
-} from "./feedback.ts";
+import type { ReviewComment } from "../../shared/comments.ts";
+import { groupComments, isExcludedNode, placeLabel, resolveTarget, selectedLines } from "./feedback.ts";
 
 // Minimal stand-ins for the DOM nodes the model inspects: an element's parent
 // chain, its tag name, and its data attributes are all the resolution needs.
@@ -33,68 +23,6 @@ function nest(parent: FakeElement, ...children: FakeElement[]) {
 function registered(...targets: { id: string; element: FakeElement }[]) {
   return new Map(targets.map((target) => [target.element, target]));
 }
-
-describe("comment identifiers", () => {
-  test("stay distinct when created in the same millisecond", () => {
-    const ids = new Set();
-    for (let index = 0; index < 200; index += 1) {
-      ids.add(createCommentId(() => 1_760_000_000_000, () => 0.5));
-    }
-    expect(ids.size).toBe(200);
-  });
-
-  test("encode the creation time", () => {
-    const id = createCommentId(() => 1_760_000_000_000, () => 0);
-    expect(id.startsWith(`smfb-${(1_760_000_000_000).toString(36)}-`)).toBe(true);
-  });
-});
-
-describe("comment records", () => {
-  test("carry the schema version and every identity field", () => {
-    const record = createComment({
-      id: "smfb-1",
-      targetId: "guide.md#install",
-      targetLabel: "Installation",
-      sourceId: "guide.md",
-      sourceLabel: "docs/guide.md",
-      quote: "Run the installer",
-      prefix: "Before you start,",
-      suffix: "then reboot",
-      comment: "Which installer version?",
-      createdAt: 1_760_000_000_000,
-    });
-
-    expect(record).toEqual({
-      v: 1,
-      id: "smfb-1",
-      sourceId: "guide.md",
-      sourceLabel: "docs/guide.md",
-      targetId: "guide.md#install",
-      targetLabel: "Installation",
-      quote: "Run the installer",
-      prefix: "Before you start,",
-      suffix: "then reboot",
-      comment: "Which installer version?",
-      createdAt: 1_760_000_000_000,
-    });
-  });
-
-  test("keep an empty quote for whole-section comments", () => {
-    const record = createComment({
-      id: "smfb-2",
-      targetId: "guide.md",
-      targetLabel: "Guide",
-      sourceId: "guide.md",
-      sourceLabel: "guide.md",
-      comment: "This section needs an example.",
-      createdAt: 1,
-    });
-
-    expect(record.quote).toBe("");
-    expect(record.prefix).toBe("");
-    expect(record.suffix).toBe("");
-  });
-});
 
 describe("target resolution", () => {
   const root = element("MAIN");
@@ -180,182 +108,69 @@ describe("excluded nodes", () => {
   });
 });
 
-function record(overrides: Partial<FeedbackComment> = {}) {
-  return createComment({
-    id: "smfb-1",
-    sourceId: "guide.md",
-    sourceLabel: "docs/guide.md",
-    targetId: "guide.md#install",
-    targetLabel: "Installation",
+function comment(overrides: Partial<ReviewComment> = {}): ReviewComment {
+  return {
+    id: "c_000001",
+    source: { kind: "doc", path: "guide.md" },
+    target: { kind: "section", id: "install", label: "Installation" },
     quote: "Run the installer",
-    comment: "Which version?",
-    createdAt: 1,
+    prefix: "",
+    suffix: "",
+    body: "Which version?",
+    createdAt: "2026-12-11T10:00:00Z",
+    status: "open",
+    resolution: null,
     ...overrides,
-  });
+  };
 }
 
-describe("export formatting", () => {
-  test("groups by source with section labels, quotes, and comments", () => {
-    const text = formatExport([
-      record({ id: "a" }),
-      record({ id: "b", quote: "", comment: "Add an example." }),
-      record({
-        id: "c",
-        sourceId: "api.md",
-        sourceLabel: "docs/api.md",
-        targetId: "api.md",
-        targetLabel: "docs/api.md",
-        quote: "line one\nline two",
-        comment: "Two lines.",
-      }),
-    ]);
+describe("drawer groups", () => {
+  test("split open, outdated and resolved comments, keeping their order", () => {
+    const first = comment({ id: "c_1" });
+    const gone = comment({ id: "c_2" });
+    const done = comment({ id: "c_3", status: "resolved", resolution: { note: "Pinned 2.1", at: "2026-12-11T11:00:00Z" } });
+    const second = comment({ id: "c_4" });
+    // A resolved comment stays resolved even when its quote is gone.
+    const doneAndGone = comment({ id: "c_5", status: "resolved", resolution: { note: "", at: "2026-12-11T11:00:00Z" } });
 
-    expect(text).toBe(
-      [
-        "Feedback",
-        "",
-        "## docs/guide.md (guide.md)",
-        "",
-        "### Installation",
-        "",
-        "> Run the installer",
-        "",
-        "Which version?",
-        "",
-        "### Installation",
-        "",
-        "Add an example.",
-        "",
-        "## docs/api.md (api.md)",
-        "",
-        "> line one",
-        "> line two",
-        "",
-        "Two lines.",
-        "",
-      ].join("\n"),
-    );
-  });
-
-  test("omits the section heading when it repeats the source label", () => {
-    const text = formatExport([
-      record({
-        sourceId: "api.md",
-        sourceLabel: "api.md",
-        targetId: "api.md",
-        targetLabel: "api.md",
-        quote: "",
-        comment: "Whole document note.",
-      }),
-    ]);
-
-    expect(text).toBe(
-      ["Feedback", "", "## api.md", "", "Whole document note.", ""].join("\n"),
-    );
-  });
-
-  test("keeps insertion order of sources and comments", () => {
-    const text = formatExport([
-      record({ id: "1", sourceId: "z.md", sourceLabel: "z.md", targetId: "z.md", targetLabel: "z.md", quote: "", comment: "first" }),
-      record({ id: "2", sourceId: "a.md", sourceLabel: "a.md", targetId: "a.md", targetLabel: "a.md", quote: "", comment: "second" }),
-      record({ id: "3", sourceId: "z.md", sourceLabel: "z.md", targetId: "z.md", targetLabel: "z.md", quote: "", comment: "third" }),
-    ]);
-
-    expect(text).toBe(
-      [
-        "Feedback",
-        "",
-        "## z.md",
-        "",
-        "first",
-        "",
-        "third",
-        "",
-        "## a.md",
-        "",
-        "second",
-        "",
-      ].join("\n"),
-    );
-  });
-
-  test("returns a header when there is nothing to export", () => {
-    expect(formatExport([])).toBe("Feedback\n");
-  });
-});
-
-describe("record validation", () => {
-  test("round-trips a complete record", () => {
-    const original = record();
-    expect(normalizeRecord(original)).toEqual(original);
-  });
-
-  test("fills absent optional context", () => {
-    const stored: Partial<FeedbackComment> = record();
-    delete stored.quote;
-    delete stored.prefix;
-    delete stored.suffix;
-    expect(normalizeRecord(stored)).toEqual(record({ quote: "" }));
-  });
-
-  test("rejects unusable entries", () => {
-    expect(normalizeRecord(null)).toBeNull();
-    expect(normalizeRecord({ ...record(), v: 2 })).toBeNull();
-    expect(normalizeRecord({ ...record(), comment: "" })).toBeNull();
-    expect(normalizeRecord({ ...record(), sourceId: 7 })).toBeNull();
-    expect(normalizeRecord({ ...record(), createdAt: "1" })).toBeNull();
-    expect(normalizeRecord({ ...record(), quote: null })).toBeNull();
-    expect(normalizeRecord({ ...record(), targetId: undefined })).toBeNull();
-  });
-});
-
-describe("draft validation", () => {
-  test("keeps valid entries and drops the rest", () => {
-    const draft = { v: 1, comments: [record({ id: "keep" }), { id: "bad" }, null] };
-    expect(normalizeDraft(draft).map((entry) => entry.id)).toEqual(["keep"]);
-  });
-
-  test("rejects unsupported or malformed payloads", () => {
-    expect(normalizeDraft({ v: 2, comments: [record()] })).toEqual([]);
-    expect(normalizeDraft({ comments: [record()] })).toEqual([]);
-    expect(normalizeDraft({ v: 1, comments: "nope" })).toEqual([]);
-    expect(normalizeDraft(null)).toEqual([]);
-  });
-});
-
-describe("draft storage", () => {
-  function storage(initial: Record<string, string> = {}): StorageLike {
-    const entries = new Map(Object.entries(initial));
-    return {
-      getItem: (key) => entries.get(key) ?? null,
-      setItem: (key, value) => entries.set(key, value),
-    };
-  }
-
-  test("isolates artifacts that share one origin", () => {
-    const store = storage({
-      "smfb:first": JSON.stringify({ v: 1, comments: [record({ id: "first-note" })] }),
-      "smfb:second": JSON.stringify({ v: 1, comments: [record({ id: "second-note" })] }),
+    expect(groupComments([first, gone, done, second, doneAndGone], new Set(["c_2", "c_5"]))).toEqual({
+      open: [first, second],
+      outdated: [gone],
+      resolved: [done, doneAndGone],
     });
-
-    expect(readDraft(store, "first").map((entry) => entry.id)).toEqual(["first-note"]);
-    expect(readDraft(store, "second").map((entry) => entry.id)).toEqual(["second-note"]);
-    expect(readDraft(store, "unrelated")).toEqual([]);
   });
 
-  test("returns nothing instead of failing on unusable storage", () => {
-    expect(readDraft(null, "first")).toEqual([]);
-    expect(readDraft(storage({ "smfb:first": "{not json" }), "first")).toEqual([]);
-    expect(readDraft(storage({ "smfb:first": JSON.stringify({ v: 9, comments: [] }) }), "first")).toEqual([]);
-    expect(
-      readDraft(
-        {
-          getItem() {
-            throw new Error("storage blocked");
-          },
-        },
-        "first",
-      ),
-    ).toEqual([]);
+  test("are empty without comments", () => {
+    expect(groupComments([], new Set())).toEqual({ open: [], outdated: [], resolved: [] });
+  });
+});
+
+describe("selected lines", () => {
+  test("span the lines of both endpoints", () => {
+    expect(selectedLines("count(text)\n    let", 4, 5)).toEqual({ start: 4, end: 5 });
+  });
+
+  test("skip a line break grazed at either end", () => {
+    // Starting at the end of line 3 and ending at the start of line 7.
+    expect(selectedLines("\nfn a() {}\n\nfn b() {}\n", 3, 7)).toEqual({ start: 4, end: 6 });
+  });
+
+  test("stay on one line for a passage inside it", () => {
+    expect(selectedLines("HashMap", 1, 1)).toEqual({ start: 1, end: 1 });
+  });
+});
+
+describe("place labels", () => {
+  test("name a line range, a single line, a section and a whole file", () => {
+    expect(placeLabel(comment({ source: { kind: "doc", path: "src/main.rs" }, target: { kind: "lines", start: 4, end: 9 } }))).toBe("src/main.rs:4-9");
+    expect(placeLabel(comment({ source: { kind: "doc", path: "src/main.rs" }, target: { kind: "lines", start: 4, end: 4 } }))).toBe("src/main.rs:4");
+    expect(placeLabel(comment())).toBe("guide.md · Installation");
+    expect(placeLabel(comment({ target: { kind: "file" } }))).toBe("guide.md · whole file");
+  });
+
+  test("use the source label and skip a section label repeating it", () => {
+    const source = { kind: "artifact" as const, path: "notes.html", label: "Release notes" };
+    expect(placeLabel(comment({ source, target: { kind: "section", id: "notes.html", label: "Release notes" } }))).toBe("Release notes");
+    expect(placeLabel(comment({ source, target: { kind: "section", id: "rollout", label: "Rollout" } }))).toBe("Release notes · Rollout");
   });
 });

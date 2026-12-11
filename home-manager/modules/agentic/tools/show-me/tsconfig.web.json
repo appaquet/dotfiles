@@ -4,6 +4,6 @@
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "types": []
   },
-  "include": ["web/**/*.ts", "includes/**/*.ts"],
+  "include": ["web/**/*.ts", "includes/**/*.ts", "shared/**/*.ts"],
   "exclude": ["**/*.test.ts"]
 }

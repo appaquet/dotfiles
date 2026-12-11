@@ -57,6 +57,8 @@
       "Bash(gh api graphql *)",
       "Bash(gh pr review:*)",
       "Bash(agentic-proj-docs:*)",
+      "Bash(show-me comments:*)",
+      "Bash(show-me resolve:*)",
       "Bash(agentic-proj-create-adhoc:*)",
       "Bash(agentic-proj-create:*)",
       "Bash(agentic-vcs-context:*)",

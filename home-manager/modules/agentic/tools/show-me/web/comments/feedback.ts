@@ -1,71 +1,87 @@
 /**
- * Shared text-feedback component for show-me artifacts and the docs reader.
+ * Shared comment component for show-me artifacts and the docs reader.
  *
  * A host mounts one instance over an annotatable text root and registers the
- * targets a comment may belong to: a document, a section, or any authored text
- * region. The component owns selection capture, the comment popover, and the
- * feedback drawer, and never mutates the host document.
+ * targets a comment may belong to: a section, any authored text region, or a
+ * line view of a text file. The component owns selection capture, the comment
+ * popover and the drawer, saves comments through the show-me server, and never
+ * mutates the host document.
  */
 
+import type { CommentSource, CommentTarget, JudgedComment, NewReviewComment, ReviewComment } from "../../shared/comments.ts";
+import { formatHandback, formatLineRange } from "../../shared/handback.ts";
+import { isOutdated } from "../../shared/outdated.ts";
 import { requireElement } from "../dom.ts";
-import type { StorageLike } from "../storage.ts";
+import { type CommentBackend, type CommentChange, serverBackend } from "./backend.ts";
 
 /** A text region a comment may belong to, as a host registers it. */
 export type FeedbackTarget = {
   id: string;
   label?: string;
+  /** Root-relative path of the file the region belongs to; artifacts always use their own path. */
   sourceId?: string;
   sourceLabel?: string;
   element?: Element | null;
+  /**
+   * Makes the region a line view: maps a selection endpoint to its 1-based line,
+   * so a selected passage becomes a comment on those lines.
+   */
+  lineOf?: ((node: Node, offset: number) => number | null) | null;
 };
 
-/** A stored comment, as persisted per artifact and exported in the handback text. */
-export type FeedbackComment = {
-  v: number;
-  id: string;
-  sourceId: string;
-  sourceLabel: string;
-  targetId: string;
-  targetLabel: string;
-  quote: string;
-  prefix: string;
-  suffix: string;
-  comment: string;
-  createdAt: number;
-};
+/** Where a comment's place link leads: the file, the section id (empty when none) and the target. */
+export type FeedbackPlace = { sourceId: string; targetId: string; target: CommentTarget };
 
-/** Where a comment's source link leads: the document and the region inside it. */
-export type FeedbackPlace = { sourceId: string; targetId: string };
+/** What a comment is about before AP writes it: everything but the text. */
+export type CommentDraft = Omit<NewReviewComment, "body">;
 
 /** Options of `mountFeedback`; every field has a default. */
 export type FeedbackOptions = {
   root?: Element | null | (() => Element | null);
   title?: string;
+  /**
+   * `artifact` (default): comments belong to the page at `artifact` and the drawer lists
+   * only those. `doc`: comments belong to the file each target names and the drawer lists
+   * the whole review, as the reader does.
+   */
+  sourceKind?: CommentSource["kind"];
+  /** Root-relative path an artifact's comments are stored under; defaults to the page path. */
   artifact?: string;
   onCountChange?: ((count: number) => void) | null;
   onNavigate?: ((place: FeedbackPlace) => void) | null;
-  storage?: StorageLike | null;
+  backend?: CommentBackend;
   container?: Element;
 };
 
 /** The controller `mountFeedback` returns to its host. */
 export type FeedbackController = ReturnType<typeof mountFeedback>;
 
-/** A registered target with its defaults filled in. */
-type ResolvedTarget = Required<FeedbackTarget>;
+/** The drawer's sections: open comments, open ones whose quote is gone, and resolved ones. */
+export type CommentGroups = { open: ReviewComment[]; outdated: ReviewComment[]; resolved: ReviewComment[] };
 
-/** Fields of a comment captured from a selection or a section, before it is saved. */
-type PendingComment = Omit<FeedbackComment, "v" | "id" | "comment" | "createdAt"> & { anchorRect: DOMRect };
+/** A registered target with its defaults filled in. */
+type ResolvedTarget = {
+  id: string;
+  label: string;
+  sourceId: string;
+  sourceLabel: string;
+  element: Element | null;
+  lineOf: FeedbackTarget["lineOf"];
+};
+
+/**
+ * A comment being written. `selection` comes from selected text and goes away with
+ * it; `offer` is a host's proposal (a picked line) and stays until replaced.
+ */
+type Pending = CommentDraft & { anchorRect: DOMRect; origin: "selection" | "offer"; onClose?: () => void };
 
 /** The parts of a DOM node target resolution reads, so tests can pass plain objects. */
 type NodeLike = { nodeType: number; parentElement: ElementLike | null };
 type ElementLike = NodeLike & { tagName?: string; dataset?: DOMStringMap };
 
-const SCHEMA_VERSION = 1;
 const CONTEXT_CHARS = 40;
 const SELECTION_DELAY_MS = 250;
 const STATUS_CLEAR_MS = 2000;
-const STORAGE_PREFIX = "smfb:";
 const EXCLUDED_TAGS = new Set(["BUTTON", "INPUT", "OPTION", "SELECT", "TEXTAREA"]);
 const TEMPLATE = `
   <button class="smfb-launcher" type="button" data-smfb-ui aria-haspopup="dialog">
@@ -73,8 +89,10 @@ const TEMPLATE = `
   </button>
   <button class="smfb-add" type="button" data-smfb-ui>Comment</button>
   <div class="smfb-popover" role="dialog" aria-label="Add a comment" data-smfb-ui>
+    <p class="smfb-place"></p>
     <q class="smfb-quote"></q>
     <textarea class="smfb-input" placeholder="Your comment" aria-label="Your comment"></textarea>
+    <p class="smfb-error" role="alert" hidden></p>
     <div class="smfb-row">
       <span class="smfb-hint">Ctrl+Enter saves · Esc cancels</span>
       <button class="smfb-btn" type="button" data-act="popcancel">Cancel</button>
@@ -84,12 +102,12 @@ const TEMPLATE = `
   <aside class="smfb-drawer" role="dialog" aria-modal="false" aria-hidden="true">
     <header>
       <h2 class="smfb-drawer-title"></h2>
+      <button class="smfb-btn" type="button" data-act="filecomment" hidden>Comment on file</button>
       <button class="smfb-btn" type="button" data-act="closedrawer">Close</button>
     </header>
     <div class="smfb-list"></div>
     <footer class="smfb-footer">
-      <button class="smfb-btn smfb-primary" type="button" data-act="copyall">Copy all</button>
-      <button class="smfb-btn" type="button" data-act="clearall">Clear all</button>
+      <button class="smfb-btn smfb-primary" type="button" data-act="copyall">Copy open</button>
       <span class="smfb-status" role="status"></span>
     </footer>
   </aside>
@@ -103,30 +121,37 @@ const TEMPLATE = `
 `;
 
 let instanceCount = 0;
-let commentSequence = 0;
 
 /**
- * Mount a feedback instance and return its public controller.
+ * Mount a comment instance and return its public controller.
  *
  * `root` is the element holding annotatable text and may be a function when the
- * host swaps the annotated document. `artifact` scopes persisted drafts.
+ * host swaps the annotated document. Comments load from the server right away.
  */
 export function mountFeedback(options: FeedbackOptions = {}) {
   const getRoot = () => (typeof options.root === "function" ? options.root() : options.root);
-  const title = options.title ?? "Feedback";
-  const artifact = options.artifact ?? "artifact";
+  const title = options.title ?? "Comments";
+  const sourceKind = options.sourceKind ?? "artifact";
+  const artifact = options.artifact ?? pagePath();
   const onCountChange = options.onCountChange ?? null;
   const onNavigate = options.onNavigate ?? null;
-  const storage = options.storage ?? defaultStorage();
+  const backend = options.backend ?? serverBackend();
 
   const targets = new Map<string, ResolvedTarget>();
   const byElement = new Map<Element, ResolvedTarget>();
-  const comments = readDraft(storage, artifact);
-  let persistent = storage !== null;
-  let pending: PendingComment | null = null;
+  // Browser verdicts for comments the server cannot judge (artifact pages), taken from the shown view.
+  const outdated = new Map<string, boolean>();
+  let comments: JudgedComment[] = [];
+  let loadError: string | null = null;
+  let loaded = false;
+  let pending: Pending | null = null;
+  let saving = false;
   let selectionTimer: ReturnType<typeof setTimeout> | undefined;
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
-  let editingId: string | null = null;
+  // The edit or resolve form open in the drawer, with its typed text, which survives re-renders.
+  let itemForm: ItemForm | null = null;
+  let resolvedOpen = false;
+  let fileSource: CommentSource | null = null;
   let lastFocused: Element | null = null;
   const controller = new AbortController();
   const listen = <K extends keyof GlobalEventHandlersEventMap>(
@@ -137,7 +162,6 @@ export function mountFeedback(options: FeedbackOptions = {}) {
 
   const instanceId = `smfb-${(instanceCount += 1)}`;
   const wrapper = document.createElement("div");
-  // Marking the wrapper excludes every piece of chrome below it, so a host that
   // Marking the wrapper excludes every piece of chrome below it, so a host that
   // annotates a container holding the component never makes the drawer text a target.
   wrapper.className = "smfb";
@@ -151,8 +175,11 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     badge: requireElement(wrapper, ".smfb-badge"),
     add: requireElement<HTMLButtonElement>(wrapper, ".smfb-add"),
     popover: requireElement(wrapper, ".smfb-popover"),
+    place: requireElement(wrapper, ".smfb-place"),
     quote: requireElement<HTMLQuoteElement>(wrapper, ".smfb-quote"),
     input: requireElement<HTMLTextAreaElement>(wrapper, ".smfb-input"),
+    error: requireElement(wrapper, ".smfb-error"),
+    save: requireElement<HTMLButtonElement>(wrapper, '[data-act="popsave"]'),
     drawer: requireElement(wrapper, ".smfb-drawer"),
     drawerTitle: requireElement(wrapper, ".smfb-drawer-title"),
     list: requireElement(wrapper, ".smfb-list"),
@@ -160,7 +187,7 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     copy: requireElement<HTMLTextAreaElement>(wrapper, ".smfb-copy"),
     dialog: requireElement<HTMLDialogElement>(wrapper, ".smfb-dialog"),
     copyAll: requireElement<HTMLButtonElement>(wrapper, '[data-act="copyall"]'),
-    clearAll: requireElement<HTMLButtonElement>(wrapper, '[data-act="clearall"]'),
+    fileComment: requireElement<HTMLButtonElement>(wrapper, '[data-act="filecomment"]'),
   };
 
   els.drawer.id = `${instanceId}-drawer`;
@@ -175,53 +202,78 @@ export function mountFeedback(options: FeedbackOptions = {}) {
 
   function registerTarget(target: FeedbackTarget) {
     if (!target?.id) throw new Error("A feedback target needs an id");
-    const normalized: ResolvedTarget = {
-      id: target.id,
-      label: target.label ?? target.id,
-      sourceId: target.sourceId ?? target.id,
-      sourceLabel: target.sourceLabel ?? target.label ?? target.id,
-      element: target.element ?? null,
-    };
-    targets.set(normalized.id, normalized);
-    if (normalized.element) byElement.set(normalized.element, normalized);
-    return () => unregisterTarget(normalized.id);
+    addTarget(target);
+    recheckAnchors();
+    renderFeedback();
+    return () => unregisterTarget(target.id);
   }
 
   function unregisterTarget(targetId: string) {
-    const existing = targets.get(targetId);
-    if (!existing) return;
-    targets.delete(targetId);
-    if (existing.element && byElement.get(existing.element) === existing) {
-      byElement.delete(existing.element);
-    }
+    removeTarget(targetId);
+    renderFeedback();
   }
 
   function setTargets(list: FeedbackTarget[] | null | undefined) {
-    for (const targetId of [...targets.keys()]) unregisterTarget(targetId);
-    for (const target of list ?? []) registerTarget(target);
+    for (const targetId of [...targets.keys()]) removeTarget(targetId);
+    for (const target of list ?? []) {
+      if (!target?.id) throw new Error("A feedback target needs an id");
+      addTarget(target);
+    }
+    recheckAnchors();
+    renderFeedback();
   }
 
-  function getComments() {
-    return comments.map((comment) => ({ ...comment }));
+  /** The comments this instance lists, in file order. */
+  function getComments(): ReviewComment[] {
+    return visibleComments().map((comment) => structuredClone(comment));
   }
 
+  /** Open the popover for a comment on a whole registered section. */
   function openSectionComment(targetId: string, anchor?: Element | null) {
     const target = targets.get(targetId);
     if (!target) return;
     const rect = (anchor ?? target.element)?.getBoundingClientRect();
     if (!rect) return;
-    pending = {
-      targetId: target.id,
-      targetLabel: target.label,
-      sourceId: target.sourceId,
-      sourceLabel: target.sourceLabel,
-      quote: "",
-      prefix: "",
-      suffix: "",
-      anchorRect: rect,
-    };
-    hideAddButton();
+    replacePending({ ...sectionDraft(target, "", "", ""), anchorRect: rect, origin: "offer" });
     openPopover();
+  }
+
+  /** Open the popover for a comment the host describes, such as a whole-file comment. */
+  function openComment(draft: CommentDraft, anchor: Element | DOMRect) {
+    const rect = anchor instanceof DOMRect ? anchor : anchor.getBoundingClientRect();
+    replacePending({ ...draft, anchorRect: rect, origin: "offer" });
+    openPopover();
+  }
+
+  /**
+   * Offer a comment the host proposes, such as picked lines: the Comment button shows
+   * at `anchorRect`, or an open popover takes the new place and keeps its text.
+   * `onClose` runs once the offer is saved, cancelled or replaced.
+   */
+  function offerComment(draft: CommentDraft, anchorRect: DOMRect, onClose?: () => void) {
+    const next: Pending = { ...draft, anchorRect, origin: "offer", onClose };
+    if (isPopoverOpen()) {
+      replacePending(next);
+      showPendingPlace();
+      return;
+    }
+    replacePending(next);
+    showAddButton(anchorRect);
+  }
+
+  /** The file the drawer's "Comment on file" action comments on; null hides the action. */
+  function setFileSource(source: CommentSource | null) {
+    fileSource = source;
+    els.fileComment.hidden = source === null;
+    // A file edited on disk gets its new verdict when its view is shown.
+    if (source !== null) void refresh();
+  }
+
+  /** Drop an offer that is not being written yet, such as when the host clears its line pick. */
+  function dismissOffer() {
+    if (pending?.origin !== "offer" || isPopoverOpen()) return;
+    dropPending();
+    hideAddButton();
   }
 
   function openDrawer() {
@@ -229,6 +281,8 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     els.drawer.setAttribute("aria-hidden", "false");
     els.launcher.setAttribute("aria-expanded", "true");
     requireElement(els.drawer, '[data-act="closedrawer"]').focus();
+    // The agent may have resolved comments meanwhile.
+    void refresh();
   }
 
   function closeDrawer() {
@@ -239,6 +293,25 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     els.launcher.focus();
   }
 
+  /** Read the comments again from the server. */
+  async function refresh() {
+    try {
+      comments = await backend.list();
+      loadError = null;
+      loaded = true;
+    } catch (error) {
+      loadError = errorText(error);
+    }
+    recheckAnchors();
+    renderFeedback();
+  }
+
+  /** False while text AP typed is not saved yet, so a host can warn before leaving. */
+  function isPersistent() {
+    const typing = isPopoverOpen() && els.input.value.trim() !== "";
+    return !typing && itemForm === null;
+  }
+
   function destroy() {
     controller.abort();
     clearTimeout(selectionTimer);
@@ -246,36 +319,147 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     wrapper.remove();
   }
 
+  function openFileComment() {
+    if (!fileSource) return;
+    // The popover opens below the action's place, near the top of the view, once the drawer is out of the way.
+    const anchor = els.fileComment.getBoundingClientRect();
+    closeDrawer();
+    openComment({ source: fileSource, target: { kind: "file" }, quote: "", prefix: "", suffix: "" }, anchor);
+  }
+
+  // --- targets and anchors ---
+
+  function addTarget(target: FeedbackTarget) {
+    const normalized: ResolvedTarget = {
+      id: target.id,
+      label: target.label ?? target.id,
+      sourceId: target.sourceId ?? (sourceKind === "artifact" ? artifact : target.id),
+      sourceLabel: target.sourceLabel ?? "",
+      element: target.element ?? null,
+      lineOf: target.lineOf ?? null,
+    };
+    removeTarget(normalized.id);
+    targets.set(normalized.id, normalized);
+    if (normalized.element) byElement.set(normalized.element, normalized);
+  }
+
+  function removeTarget(targetId: string) {
+    const existing = targets.get(targetId);
+    if (!existing) return;
+    targets.delete(targetId);
+    if (existing.element && byElement.get(existing.element) === existing) byElement.delete(existing.element);
+  }
+
+  function sourceOf(target: ResolvedTarget): CommentSource {
+    const path = sourceKind === "artifact" ? artifact : target.sourceId;
+    const label = target.sourceLabel;
+    return { kind: sourceKind, path, ...(label && label !== path ? { label } : {}) };
+  }
+
+  function sectionDraft(target: ResolvedTarget, quote: string, prefix: string, suffix: string): CommentDraft {
+    return { source: sourceOf(target), target: { kind: "section", id: target.id, label: target.label }, quote, prefix, suffix };
+  }
+
+  /** Record whether each comment the server cannot judge still finds its quote in the shown view. */
+  function recheckAnchors() {
+    for (const comment of comments) {
+      if (comment.outdated !== null) continue;
+      const verdict = anchorVerdict(comment);
+      if (verdict !== null) outdated.set(comment.id, verdict);
+    }
+  }
+
+  /** True when the comment's quote is gone from the shown view, null when no shown view can tell. */
+  function anchorVerdict(comment: ReviewComment): boolean | null {
+    const { target } = comment;
+    if (target.kind === "file") return false;
+
+    const shown = [...targets.values()].filter((entry) => {
+      const source = sourceOf(entry);
+      return source.kind === comment.source.kind && source.path === comment.source.path;
+    });
+    if (shown.length === 0) return null;
+
+    const lineView = shown.find((entry) => entry.lineOf);
+    if (target.kind === "lines") return lineView?.element ? isOutdated(comment, lineView.element.textContent ?? "") : null;
+    if (lineView) return null;
+
+    const section = shown.find((entry) => entry.id === target.id);
+    if (!section) return true;
+    return section.element ? isOutdated(comment, section.element.textContent ?? "") : null;
+  }
+
+  function visibleComments(): ReviewComment[] {
+    if (sourceKind === "doc") return comments;
+    return comments.filter((comment) => comment.source.kind === "artifact" && comment.source.path === artifact);
+  }
+
+  function outdatedIds(): Set<string> {
+    return new Set(comments.filter((comment) => comment.outdated ?? outdated.get(comment.id)).map((comment) => comment.id));
+  }
+
   // --- selection capture ---
 
-  function capturePending(): PendingComment | null {
+  function capturePending(): Pending | null {
     const selection = window.getSelection();
     if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
     const range = selection.getRangeAt(0);
-    const target = resolveTarget(range.startContainer, range.endContainer, {
-      root: getRoot(),
-      byElement,
-    });
+    const target = resolveTarget(range.startContainer, range.endContainer, { root: getRoot(), byElement });
     if (!target) return null;
+
+    const anchorRect = range.getBoundingClientRect();
+    if (target.lineOf) {
+      const text = range.toString();
+      const quote = text.trim();
+      const start = target.lineOf(range.startContainer, range.startOffset);
+      const end = target.lineOf(range.endContainer, range.endOffset);
+      if (!quote || start === null || end === null) return null;
+      const lines = selectedLines(text, start, end);
+      return {
+        source: sourceOf(target),
+        target: { kind: "lines", ...lines },
+        quote,
+        prefix: "",
+        suffix: "",
+        anchorRect,
+        origin: "selection",
+      };
+    }
+
     const quote = normalizeSpace(range.toString());
     if (!quote) return null;
-    return {
-      targetId: target.id,
-      targetLabel: target.label,
-      sourceId: target.sourceId,
-      sourceLabel: target.sourceLabel,
-      quote,
-      prefix: boundedContext(target.element, range, "prefix"),
-      suffix: boundedContext(target.element, range, "suffix"),
-      anchorRect: range.getBoundingClientRect(),
-    };
+    const prefix = boundedContext(target.element, range, "prefix");
+    const suffix = boundedContext(target.element, range, "suffix");
+    return { ...sectionDraft(target, quote, prefix, suffix), anchorRect, origin: "selection" };
   }
 
-  function placeAddButton() {
-    if (els.popover.style.display === "block") return;
-    pending = capturePending();
-    if (!pending) return hideAddButton();
-    const rect = pending.anchorRect;
+  function followSelection() {
+    if (isPopoverOpen()) return;
+    const captured = capturePending();
+    if (captured) {
+      replacePending(captured);
+      showAddButton(captured.anchorRect);
+      return;
+    }
+    // A collapsed selection ends a selection comment, but not a host's offer.
+    if (pending?.origin === "selection") {
+      dropPending();
+      hideAddButton();
+    }
+  }
+
+  function replacePending(next: Pending) {
+    if (pending && pending !== next) pending.onClose?.();
+    pending = next;
+  }
+
+  function dropPending() {
+    const previous = pending;
+    pending = null;
+    previous?.onClose?.();
+  }
+
+  function showAddButton(rect: DOMRect) {
     const maxLeft = document.documentElement.clientWidth - 110;
     els.add.style.display = "block";
     els.add.style.top = `${window.scrollY + rect.bottom + 6}px`;
@@ -288,14 +472,24 @@ export function mountFeedback(options: FeedbackOptions = {}) {
 
   // --- popover ---
 
+  function isPopoverOpen() {
+    return els.popover.style.display === "block";
+  }
+
+  /** Show the popover for the pending comment; an open popover only takes the new place and keeps its text. */
   function openPopover() {
     if (!pending) return;
+    if (isPopoverOpen()) {
+      showPendingPlace();
+      els.input.focus();
+      return;
+    }
     lastFocused = document.activeElement;
-    const rect = pending.anchorRect;
-    els.quote.textContent = pending.quote;
-    els.quote.hidden = pending.quote === "";
     els.input.value = "";
+    showError("");
+    showPendingPlace();
     els.popover.style.display = "block";
+    const rect = pending.anchorRect;
     const maxLeft = document.documentElement.clientWidth - els.popover.offsetWidth - 8;
     els.popover.style.top = `${window.scrollY + rect.bottom + 8}px`;
     els.popover.style.left = `${Math.max(8, Math.min(window.scrollX + rect.left, window.scrollX + maxLeft))}px`;
@@ -303,96 +497,136 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     els.input.focus();
   }
 
+  function showPendingPlace() {
+    if (!pending) return;
+    els.place.textContent = placeLabel(pending);
+    els.quote.textContent = pending.quote;
+    els.quote.hidden = pending.quote === "";
+    els.quote.classList.toggle("smfb-code", pending.target.kind === "lines");
+  }
+
   function closePopover() {
     els.popover.style.display = "none";
-    pending = null;
+    dropPending();
     if (lastFocused instanceof HTMLElement && document.contains(lastFocused)) lastFocused.focus();
   }
 
-  function savePopover() {
+  async function savePopover() {
     const text = els.input.value.trim();
-    if (!text || !pending) return;
-    comments.push(
-      createComment({
-        id: createCommentId(),
-        ...pending,
-        comment: text,
-        createdAt: Date.now(),
-      }),
-    );
-    persistDraft();
+    const saved = pending;
+    if (!text || !saved || saving) return;
+    const { anchorRect: _rect, origin: _origin, onClose: _onClose, ...draft } = saved;
+
+    saving = true;
+    els.save.disabled = true;
+    try {
+      comments.push(await backend.create({ ...draft, body: text }));
+    } catch (error) {
+      // The popover keeps the text, so Save retries it.
+      showError(`Not saved: ${errorText(error)}`);
+      return;
+    } finally {
+      saving = false;
+      els.save.disabled = false;
+    }
+
+    recheckAnchors();
     renderFeedback();
+    // A line picked while saving took over the popover: it stays open for that place, emptied of the saved text.
+    if (pending !== saved) {
+      els.input.value = "";
+      return;
+    }
     closePopover();
     window.getSelection()?.removeAllRanges();
   }
 
+  function showError(message: string) {
+    els.error.textContent = message;
+    els.error.hidden = message === "";
+  }
+
+  // --- drawer actions ---
+
   function startEditing(commentId: string) {
-    editingId = commentId;
-    renderFeedback();
-    const input = els.list.querySelector<HTMLTextAreaElement>(".smfb-item-edit");
-    input?.focus();
-    input?.setSelectionRange(input.value.length, input.value.length);
-  }
-
-  function finishEditing(commentId: string, value: string) {
-    const text = value.trim();
     const comment = comments.find((entry) => entry.id === commentId);
-    if (!text || !comment) return;
-    comment.comment = text;
-    editingId = null;
-    persistDraft();
+    if (!comment) return;
+    itemForm = { kind: "edit", id: commentId, text: comment.body };
+    renderFeedback();
+    focusEnd(els.list.querySelector<HTMLTextAreaElement>(".smfb-item-edit"));
+  }
+
+  function startResolving(commentId: string) {
+    itemForm = { kind: "resolve", id: commentId, text: "" };
+    renderFeedback();
+    els.list.querySelector<HTMLInputElement>(".smfb-item-note")?.focus();
+  }
+
+  function cancelItemForm() {
+    itemForm = null;
     renderFeedback();
   }
 
-  function cancelEditing() {
-    editingId = null;
+  // A failed save leaves the form untouched, so the typed text stays for a retry.
+  async function finishEditing(commentId: string, value: string) {
+    const body = value.trim();
+    if (!body || !(await applyChange(commentId, { body }))) return;
+    if (itemForm?.id === commentId) itemForm = null;
     renderFeedback();
   }
 
-  function deleteComment(commentId: string) {
-    const index = comments.findIndex((entry) => entry.id === commentId);
-    if (index === -1) return;
-    comments.splice(index, 1);
-    if (editingId === commentId) editingId = null;
-    persistDraft();
+  async function finishResolving(commentId: string, note: string) {
+    if (!(await applyChange(commentId, { status: "resolved", note: note.trim() }))) return;
+    if (itemForm?.id === commentId) itemForm = null;
     renderFeedback();
   }
 
-  function clearAll() {
-    if (comments.length === 0) return;
-    if (!window.confirm(`Delete all ${comments.length} comments?`)) return;
-    comments.length = 0;
-    editingId = null;
-    persistDraft();
-    renderFeedback();
+  async function reopen(commentId: string) {
+    if (await applyChange(commentId, { status: "open" })) renderFeedback();
   }
 
-  function persistDraft() {
-    if (!storage) {
-      persistent = false;
+  /** Save one change; on failure the form stays as AP left it and the footer says why. */
+  async function applyChange(commentId: string, change: CommentChange): Promise<boolean> {
+    try {
+      const updated = await backend.update(commentId, change);
+      comments = comments.map((comment) => (comment.id === commentId ? updated : comment));
+      showStatus("");
+      return true;
+    } catch (error) {
+      showStatus(`Not saved: ${errorText(error)}`, { error: true });
+      return false;
+    }
+  }
+
+  async function deleteComment(commentId: string) {
+    try {
+      await backend.remove(commentId);
+    } catch (error) {
+      showStatus(`Not deleted: ${errorText(error)}`, { error: true });
       return;
     }
-    try {
-      storage.setItem(STORAGE_PREFIX + artifact, JSON.stringify({ v: SCHEMA_VERSION, comments }));
-      persistent = true;
-    } catch {
-      persistent = false;
-    }
-    if (!persistent) showStatus("Not saved in this browser — copy comments before closing.");
+    comments = comments.filter((comment) => comment.id !== commentId);
+    outdated.delete(commentId);
+    showStatus("");
+    if (itemForm?.id === commentId) itemForm = null;
+    renderFeedback();
   }
 
-  function showStatus(message: string) {
+  function showStatus(message: string, { error = false } = {}) {
     clearTimeout(statusTimer);
     els.status.textContent = message;
-    if (!message) return;
+    els.status.classList.toggle("smfb-status-error", error);
+    // Errors stay until the next message, so AP can read them.
+    if (!message || error) return;
     statusTimer = setTimeout(() => {
       els.status.textContent = "";
     }, STATUS_CLEAR_MS);
   }
 
   async function copyAll() {
-    if (comments.length === 0) return;
-    const text = formatExport(comments);
+    const open = visibleComments().filter((comment) => comment.status === "open");
+    if (open.length === 0) return;
+    const text = formatHandback(open, { outdatedIds: outdatedIds() });
     try {
       await navigator.clipboard.writeText(text);
       showStatus("Copied");
@@ -419,18 +653,30 @@ export function mountFeedback(options: FeedbackOptions = {}) {
   // --- rendering ---
 
   function renderFeedback() {
-    els.badge.textContent = String(comments.length);
+    // A form whose comment is gone (deleted, or removed by a refresh) has nothing left to save.
+    if (itemForm && !comments.some((comment) => comment.id === itemForm?.id)) itemForm = null;
+    const formFocused = document.activeElement?.closest?.(".smfb-item-edit, .smfb-item-note") ?? null;
+    const groups = groupComments(visibleComments(), outdatedIds());
+    const openCount = groups.open.length + groups.outdated.length;
+    els.badge.textContent = String(openCount);
+    els.copyAll.disabled = openCount === 0;
     els.list.replaceChildren();
-    if (comments.length === 0) {
-      const empty = document.createElement("p");
-      empty.className = "smfb-empty";
-      empty.textContent = "No comments yet. Select text, then press Comment.";
-      els.list.append(empty);
+
+    if (loadError) els.list.append(paragraph("smfb-empty smfb-load-error", `Comments could not be loaded: ${loadError} Close and reopen to retry.`));
+    else if (!loaded) els.list.append(paragraph("smfb-empty", "Loading comments…"));
+    else if (visibleComments().length === 0) els.list.append(paragraph("smfb-empty", "No comments yet. Select text, then press Comment."));
+
+    if (groups.open.length > 0) els.list.append(renderGroup("Open", groups.open, itemForm));
+    if (groups.outdated.length > 0) {
+      const group = renderGroup("Outdated", groups.outdated, itemForm);
+      group.querySelector("h3")!.after(paragraph("smfb-group-hint", "The quoted text is no longer in the file."));
+      els.list.append(group);
     }
-    for (const comment of comments) els.list.append(renderItem(comment, editingId));
-    els.copyAll.disabled = comments.length === 0;
-    els.clearAll.disabled = comments.length === 0;
-    if (onCountChange) onCountChange(comments.length);
+    if (groups.resolved.length > 0) els.list.append(renderResolved(groups.resolved, resolvedOpen, itemForm));
+
+    // Rebuilding the list replaced the focused form; the new one takes the focus back.
+    if (formFocused) focusEnd(els.list.querySelector<HTMLInputElement | HTMLTextAreaElement>(".smfb-item-edit, .smfb-item-note"));
+    if (onCountChange) onCountChange(openCount);
   }
 
   // --- wiring ---
@@ -439,7 +685,7 @@ export function mountFeedback(options: FeedbackOptions = {}) {
   // lets a drag finish before the button moves.
   listen(document, "selectionchange", () => {
     clearTimeout(selectionTimer);
-    selectionTimer = setTimeout(placeAddButton, SELECTION_DELAY_MS);
+    selectionTimer = setTimeout(followSelection, SELECTION_DELAY_MS);
   });
   listen(els.add, "click", openPopover);
   listen(els.launcher, "click", () => {
@@ -451,22 +697,36 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     const origin = event.target as Element;
     const action = origin.closest<HTMLElement>("[data-act]")?.dataset.act;
     const item = origin.closest<HTMLElement>(".smfb-item");
+    const id = item?.dataset.id ?? "";
     if (action === "closedrawer") closeDrawer();
+    if (action === "filecomment") openFileComment();
     if (action === "popcancel") closePopover();
-    if (action === "popsave") savePopover();
+    if (action === "popsave") void savePopover();
     if (action === "copydlgclose") els.dialog.close();
-    if (action === "copyall") copyAll();
-    if (action === "clearall") clearAll();
+    if (action === "copyall") void copyAll();
     // Item actions sit inside an item, which carries the comment id.
-    if (action === "edit") startEditing(item!.dataset.id!);
-    if (action === "canceledit") cancelEditing();
-    if (action === "saveedit") finishEditing(item!.dataset.id!, requireElement<HTMLTextAreaElement>(item!, ".smfb-item-edit").value);
-    if (action === "delete") deleteComment(item!.dataset.id!);
+    if (action === "edit") startEditing(id);
+    if (action === "resolve") startResolving(id);
+    if (action === "cancelform") cancelItemForm();
+    if (action === "saveedit") void finishEditing(id, requireElement<HTMLTextAreaElement>(item!, ".smfb-item-edit").value);
+    if (action === "saveresolve") void finishResolving(id, requireElement<HTMLInputElement>(item!, ".smfb-item-note").value);
+    if (action === "reopen") void reopen(id);
+    if (action === "delete") void deleteComment(id);
+    if (action === "place") navigate(id);
   });
+  // Toggle events do not bubble, so the wrapper listens in the capture phase.
+  wrapper.addEventListener(
+    "toggle",
+    (event) => {
+      const details = event.target as HTMLDetailsElement;
+      if (details.classList?.contains("smfb-resolved")) resolvedOpen = details.open;
+    },
+    { capture: true, signal: controller.signal },
+  );
   listen(els.input, "keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
-      savePopover();
+      void savePopover();
     }
     if (event.key === "Escape") {
       event.preventDefault();
@@ -474,37 +734,46 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     }
   });
   listen(wrapper, "keydown", (event) => {
-    const editor = (event.target as Element).closest?.<HTMLTextAreaElement>(".smfb-item-edit");
-    if (!editor) return;
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    const form = (event.target as Element).closest?.<HTMLElement>(".smfb-item-edit, .smfb-item-note");
+    if (!form) return;
+    const id = form.closest<HTMLElement>(".smfb-item")!.dataset.id!;
+    const value = (form as HTMLInputElement | HTMLTextAreaElement).value;
+    const submit = event.key === "Enter" && (event.ctrlKey || event.metaKey || form.tagName === "INPUT");
+    if (submit) {
       event.preventDefault();
-      finishEditing(editor.closest<HTMLElement>(".smfb-item")!.dataset.id!, editor.value);
+      if (form.classList.contains("smfb-item-edit")) void finishEditing(id, value);
+      else void finishResolving(id, value);
     }
     if (event.key === "Escape") {
       event.preventDefault();
-      cancelEditing();
+      cancelItemForm();
     }
   });
   listen(wrapper, "input", (event) => {
-    const editor = (event.target as Element).closest?.<HTMLTextAreaElement>(".smfb-item-edit");
-    if (!editor) return;
-    requireElement<HTMLButtonElement>(editor.closest(".smfb-item")!, '[data-act="saveedit"]').disabled =
-      editor.value.trim() === "";
+    const field = (event.target as Element).closest?.<HTMLInputElement | HTMLTextAreaElement>(".smfb-item-edit, .smfb-item-note");
+    if (!field || !itemForm) return;
+    itemForm.text = field.value;
+    if (itemForm.kind === "edit") {
+      requireElement<HTMLButtonElement>(field.closest(".smfb-item")!, '[data-act="saveedit"]').disabled = field.value.trim() === "";
+    }
   });
   listen(document, "keydown", (event) => {
     if (event.key !== "Escape") return;
     if (els.popover.contains(document.activeElement)) return;
-    if (document.activeElement?.closest?.(".smfb-item-edit")) return;
+    if (document.activeElement?.closest?.(".smfb-item-edit, .smfb-item-note")) return;
+    dismissOffer();
     closeDrawer();
   });
-  listen(els.list, "click", (event) => {
-    const link = (event.target as Element).closest<HTMLElement>("[data-source]");
-    if (!link || !onNavigate) return;
-    event.preventDefault();
-    onNavigate({ sourceId: link.dataset.source!, targetId: link.dataset.target! });
-  });
+
+  function navigate(commentId: string) {
+    const comment = comments.find((entry) => entry.id === commentId);
+    if (!comment || !onNavigate) return;
+    const targetId = comment.target.kind === "section" ? comment.target.id : "";
+    onNavigate({ sourceId: comment.source.path, targetId, target: comment.target });
+  }
 
   renderFeedback();
+  void refresh();
 
   return {
     registerTarget,
@@ -512,10 +781,15 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     setTargets,
     getComments,
     openSectionComment,
+    openComment,
+    offerComment,
+    dismissOffer,
+    setFileSource,
     openDrawer,
     closeDrawer,
+    refresh,
     destroy,
-    isPersistent: () => persistent,
+    isPersistent,
   };
 }
 
@@ -544,212 +818,158 @@ export function isExcludedNode(node: ElementLike): boolean {
 }
 
 /**
- * Build a stored comment record from captured selection context.
- *
- * `prefix` and `suffix` hold bounded text around the quote so a later reader can
- * tell repeated quotes apart; a whole-section comment keeps an empty quote.
+ * Split comments into the drawer's sections, keeping their order: open, open but
+ * outdated (their id is in `outdatedIds`), and resolved.
  */
-export function createComment({
-  id,
-  targetId,
-  targetLabel,
-  sourceId,
-  sourceLabel,
-  quote = "",
-  prefix = "",
-  suffix = "",
-  comment,
-  createdAt,
-}: Omit<FeedbackComment, "v" | "quote" | "prefix" | "suffix"> & Partial<Pick<FeedbackComment, "quote" | "prefix" | "suffix">>): FeedbackComment {
-  return {
-    v: SCHEMA_VERSION,
-    id,
-    sourceId,
-    sourceLabel,
-    targetId,
-    targetLabel,
-    quote,
-    prefix,
-    suffix,
-    comment,
-    createdAt,
-  };
-}
-
-/** Comment identifiers stay unique when several are created in one millisecond. */
-export function createCommentId(now = Date.now, random = Math.random): string {
-  commentSequence += 1;
-  const salt = Math.floor(random() * 0x100000000).toString(36);
-  return `smfb-${now().toString(36)}-${commentSequence.toString(36)}-${salt}`;
-}
-
-/**
- * Render comments as plain text grouped by source, ready to paste into a chat.
- *
- * Each source gets a heading, each comment an optional section label, the exact
- * quote as a quoted block, and the comment text.
- */
-export function formatExport(comments: FeedbackComment[]): string {
-  const lines = ["Feedback"];
-  for (const group of groupBySource(comments)) {
-    const heading =
-      group.sourceLabel && group.sourceLabel !== group.sourceId
-        ? `${group.sourceLabel} (${group.sourceId})`
-        : group.sourceId;
-    lines.push("", `## ${heading}`);
-    for (const comment of group.comments) {
-      lines.push("");
-      if (comment.targetLabel && comment.targetLabel !== comment.sourceLabel) {
-        lines.push(`### ${comment.targetLabel}`, "");
-      }
-      if (comment.quote) {
-        lines.push(...comment.quote.split("\n").map((line) => `> ${line}`), "");
-      }
-      lines.push(comment.comment);
-    }
-  }
-  return `${lines.join("\n")}\n`;
-}
-
-/** Validate one stored comment, returning null for anything unusable. */
-export function normalizeRecord(value: unknown): FeedbackComment | null {
-  if (!value || typeof value !== "object") return null;
-  const raw = value as Record<string, unknown>;
-  if (raw.v !== SCHEMA_VERSION) return null;
-  for (const key of ["id", "sourceId", "sourceLabel", "targetId", "targetLabel", "comment"]) {
-    if (typeof raw[key] !== "string" || raw[key] === "") return null;
-  }
-  if (typeof raw.createdAt !== "number" || !Number.isFinite(raw.createdAt)) return null;
-  for (const key of ["quote", "prefix", "suffix"]) {
-    if (raw[key] !== undefined && typeof raw[key] !== "string") return null;
-  }
-  // The checks above make every field below a string, or the number for createdAt.
-  const record = raw as Omit<FeedbackComment, "quote" | "prefix" | "suffix"> &
-    Partial<Pick<FeedbackComment, "quote" | "prefix" | "suffix">>;
-  return createComment({
-    id: record.id,
-    sourceId: record.sourceId,
-    sourceLabel: record.sourceLabel,
-    targetId: record.targetId,
-    targetLabel: record.targetLabel,
-    quote: record.quote ?? "",
-    prefix: record.prefix ?? "",
-    suffix: record.suffix ?? "",
-    comment: record.comment,
-    createdAt: record.createdAt,
-  });
-}
-
-/** Validate a stored draft payload, dropping entries that cannot be trusted. */
-export function normalizeDraft(value: unknown): FeedbackComment[] {
-  if (!value || typeof value !== "object") return [];
-  const raw = value as Record<string, unknown>;
-  if (raw.v !== SCHEMA_VERSION) return [];
-  if (!Array.isArray(raw.comments)) return [];
-  return raw.comments.map(normalizeRecord).filter((comment): comment is FeedbackComment => comment !== null);
-}
-
-type SourceGroup = { sourceId: string; sourceLabel: string; comments: FeedbackComment[] };
-
-function groupBySource(comments: FeedbackComment[]): SourceGroup[] {
-  const groups: SourceGroup[] = [];
+export function groupComments(comments: ReviewComment[], outdatedIds: ReadonlySet<string>): CommentGroups {
+  const groups: CommentGroups = { open: [], outdated: [], resolved: [] };
   for (const comment of comments) {
-    let group = groups.find((entry) => entry.sourceId === comment.sourceId);
-    if (!group) {
-      group = {
-        sourceId: comment.sourceId,
-        sourceLabel: comment.sourceLabel,
-        comments: [],
-      };
-      groups.push(group);
-    }
-    group.comments.push(comment);
+    if (comment.status === "resolved") groups.resolved.push(comment);
+    else if (outdatedIds.has(comment.id)) groups.outdated.push(comment);
+    else groups.open.push(comment);
   }
   return groups;
 }
 
 /**
- * Load the stored draft for one artifact, ignoring anything that cannot be trusted.
- *
- * A missing or unusable storage returns an empty list so the host keeps working.
+ * The lines a selected passage covers, from the lines of its two endpoints. Line
+ * breaks the selection only grazes (a drag ending at the start of the next line)
+ * do not count, so the range matches the trimmed quote.
  */
-export function readDraft(storage: Pick<StorageLike, "getItem"> | null | undefined, artifact: string): FeedbackComment[] {
-  if (!storage) return [];
-  try {
-    // A missing key parses as JSON null, an empty draft.
-    return normalizeDraft(JSON.parse(storage.getItem(STORAGE_PREFIX + artifact) ?? "null"));
-  } catch {
-    return [];
-  }
+export function selectedLines(text: string, startLine: number, endLine: number): { start: number; end: number } {
+  const leading = (/^\s*/.exec(text)?.[0].match(/\n/g) ?? []).length;
+  const trailing = (/\s*$/.exec(text)?.[0].match(/\n/g) ?? []).length;
+  const start = startLine + leading;
+  return { start, end: Math.max(start, endLine - trailing) };
 }
 
-function defaultStorage(): StorageLike | null {
-  try {
-    return globalThis.localStorage ?? null;
-  } catch {
-    return null;
-  }
+/** Short name of what a comment points at: `path:12-14`, `path` with a section, or the whole file. */
+export function placeLabel(comment: Pick<ReviewComment, "source" | "target">): string {
+  const { source, target } = comment;
+  const name = source.label ?? source.path;
+  if (target.kind === "lines") return formatLineRange(source.path, target);
+  if (target.kind === "file") return `${name} · whole file`;
+  return target.label && target.label !== name ? `${name} · ${target.label}` : name;
 }
 
-function renderItem(comment: FeedbackComment, editingId: string | null): HTMLElement {
+/** Root-relative path of the current page, which identifies an artifact's comments. */
+export function pagePath(): string {
+  let path = window.location.pathname;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // A malformed escape keeps the raw path rather than breaking the page.
+  }
+  path = path.replace(/^\/+/, "");
+  return path === "" ? "index.html" : path;
+}
+
+/** An edit or resolve form open on one comment, with the text typed so far. */
+type ItemForm = { kind: "edit" | "resolve"; id: string; text: string };
+
+function renderGroup(title: string, comments: ReviewComment[], form: ItemForm | null): HTMLElement {
+  const group = document.createElement("section");
+  group.className = "smfb-group";
+  const heading = document.createElement("h3");
+  heading.className = "smfb-group-title";
+  heading.textContent = `${title} (${comments.length})`;
+  group.append(heading, ...comments.map((comment) => renderItem(comment, form)));
+  return group;
+}
+
+function renderResolved(comments: ReviewComment[], open: boolean, form: ItemForm | null): HTMLElement {
+  const group = document.createElement("details");
+  group.className = "smfb-group smfb-resolved";
+  group.open = open;
+  const summary = document.createElement("summary");
+  summary.className = "smfb-group-title";
+  summary.textContent = `Resolved (${comments.length})`;
+  group.append(summary, ...comments.map((comment) => renderItem(comment, form)));
+  return group;
+}
+
+function renderItem(comment: ReviewComment, form: ItemForm | null): HTMLElement {
   const item = document.createElement("article");
   item.className = "smfb-item";
   item.dataset.id = comment.id;
 
-  const source = document.createElement("button");
-  source.type = "button";
-  source.className = "smfb-item-source";
-  source.dataset.source = comment.sourceId;
-  source.dataset.target = comment.targetId;
-  source.textContent = comment.sourceLabel;
-  item.append(source);
+  const place = document.createElement("button");
+  place.type = "button";
+  place.className = "smfb-item-source";
+  place.dataset.act = "place";
+  place.textContent = placeLabel(comment);
+  item.append(place);
 
   if (comment.quote) {
     const quote = document.createElement("q");
-    quote.className = "smfb-item-quote";
+    quote.className = comment.target.kind === "lines" ? "smfb-item-quote smfb-code" : "smfb-item-quote";
     quote.textContent = comment.quote;
     item.append(quote);
   }
 
-  if (editingId === comment.id) {
+  if (form?.kind === "edit" && form.id === comment.id) {
     const editor = document.createElement("textarea");
     editor.className = "smfb-input smfb-item-edit";
     editor.id = `smfb-edit-${comment.id}`;
     editor.setAttribute("aria-label", "Edit comment");
-    editor.value = comment.comment;
-    item.append(editor, renderItemActions(comment, true));
+    editor.value = form.text;
+    const actions = renderActions([["cancelform", "Cancel"], ["saveedit", "Save"]]);
+    requireElement<HTMLButtonElement>(actions, '[data-act="saveedit"]').disabled = form.text.trim() === "";
+    item.append(editor, actions);
     return item;
   }
 
-  const text = document.createElement("p");
-  text.className = "smfb-item-text";
-  text.textContent = comment.comment;
-  item.append(text, renderItemActions(comment, false));
+  item.append(paragraph("smfb-item-text", comment.body));
+
+  if (comment.status === "resolved") {
+    const note = comment.resolution?.note ? `Resolved: ${comment.resolution.note}` : "Resolved";
+    item.append(paragraph("smfb-item-resolution", note), renderActions([["reopen", "Reopen"], ["delete", "Delete"]]));
+    return item;
+  }
+
+  if (form?.kind === "resolve" && form.id === comment.id) {
+    const note = document.createElement("input");
+    note.type = "text";
+    note.value = form.text;
+    note.className = "smfb-input smfb-item-note";
+    note.placeholder = "Resolution note (optional)";
+    note.setAttribute("aria-label", "Resolution note");
+    item.append(note, renderActions([["cancelform", "Cancel"], ["saveresolve", "Resolve"]]));
+    return item;
+  }
+
+  item.append(renderActions([["edit", "Edit"], ["resolve", "Resolve"], ["delete", "Delete"]]));
   return item;
 }
 
-function renderItemActions(comment: FeedbackComment, editing: boolean): HTMLElement {
+function renderActions(buttons: [string, string][]): HTMLElement {
   const actions = document.createElement("div");
   actions.className = "smfb-item-actions";
-  const buttons: [string, string][] = editing
-    ? [
-        ["canceledit", "Cancel"],
-        ["saveedit", "Save"],
-      ]
-    : [
-        ["edit", "Edit"],
-        ["delete", "Delete"],
-      ];
   for (const [action, label] of buttons) {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = action === "saveedit" ? "smfb-item-act smfb-primary" : "smfb-item-act";
+    button.className = action.startsWith("save") ? "smfb-item-act smfb-primary" : "smfb-item-act";
     button.dataset.act = action;
     button.textContent = label;
-    if (action === "saveedit") button.disabled = comment.comment.trim() === "";
     actions.append(button);
   }
   return actions;
+}
+
+function paragraph(className: string, text: string): HTMLParagraphElement {
+  const element = document.createElement("p");
+  element.className = className;
+  element.textContent = text;
+  return element;
+}
+
+function focusEnd(input: HTMLInputElement | HTMLTextAreaElement | null) {
+  input?.focus();
+  input?.setSelectionRange(input.value.length, input.value.length);
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function walkToRoot<T>(

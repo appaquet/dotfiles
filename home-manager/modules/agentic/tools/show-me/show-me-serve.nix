@@ -7,11 +7,15 @@ let
   # the server's reserved namespace, never regenerated per review.
   bundle = import ./build.nix { inherit pkgs; };
 
-  # The fileset holds server/ only, without its tests so editing them does not
-  # rebuild the wrapper. It must grow when the server imports another folder.
+  # The fileset holds server/ and shared/ only, without their tests so editing
+  # them does not rebuild the wrapper. It must grow when the server imports
+  # another folder.
   serverSrc = pkgs.lib.fileset.toSource {
     root = ./.;
-    fileset = pkgs.lib.fileset.difference ./server ./server/serve.test.ts;
+    fileset = pkgs.lib.fileset.difference (pkgs.lib.fileset.unions [
+      ./server
+      ./shared
+    ]) (pkgs.lib.fileset.fileFilter (file: pkgs.lib.hasSuffix ".test.ts" file.name) ./.);
   };
 in
 pkgs.writeShellApplication {

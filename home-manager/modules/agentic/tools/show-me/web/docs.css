@@ -473,7 +473,7 @@ body:has(.smfb-drawer.smfb-open) :is(.smd-outline-frame, .smd-outlinetoggle) {
 
 /* A framed page with the feedback include brings its own comments button; the
    reader's would sit on top of it. */
-.smd:has(.smd-doc[data-view="html"]) .smfb-launcher {
+.smd:has(.smd-doc[data-own-comments]) .smfb-launcher {
   display: none;
 }
 
@@ -521,8 +521,10 @@ body:has(.smfb-drawer.smfb-open) :is(.smd-outline-frame, .smd-outlinetoggle) {
   white-space: pre;
 }
 
-/* Line numbers are generated content, so they are never selected or copied. */
+/* Line numbers are generated content, so they are never selected or copied.
+   Clicking one picks its line for a comment. */
 .smd-text-line::before {
+  cursor: pointer;
   counter-increment: line;
   content: counter(line);
   display: inline-block;
@@ -532,6 +534,20 @@ body:has(.smfb-drawer.smfb-open) :is(.smd-outline-frame, .smd-outlinetoggle) {
   border-right: 1px solid var(--smd-border);
   color: var(--smd-faint);
   text-align: right;
+}
+
+.smd-text-line:hover::before {
+  color: var(--smd-muted);
+}
+
+.smd-text-line.smd-line-picked,
+.smd-text-line.smd-line-linked {
+  background: rgba(45, 212, 191, 0.1);
+}
+
+.smd-text-line.smd-line-picked::before,
+.smd-text-line.smd-line-linked::before {
+  color: var(--smd-accent);
 }
 
 .smd-info {

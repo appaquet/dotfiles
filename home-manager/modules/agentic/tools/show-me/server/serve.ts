@@ -13,11 +13,23 @@ import { createHash } from "node:crypto";
 import { readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
+import {
+  StoreError,
+  type StoreErrorCode,
+  addComment,
+  deleteComment,
+  loadComments,
+  updateComment,
+} from "./store.ts";
+import { judgeComments } from "./judge.ts";
+import { COMMENT_DIRECTORY, COMMENT_FILE_NAME, COMMENT_FILE_VERSION, type JudgedComment, type NewReviewComment, type ReviewComment } from "../shared/comments.ts";
+
 const RESERVED_SEGMENT = "_show-me";
 const RESERVED_PREFIX = `/${RESERVED_SEGMENT}/`;
 const READER_ASSET = "docs.html";
 const TREE_ASSET = "tree";
 const CHANGES_ROUTE = "changes";
+const API_PREFIX = "api/";
 const CHANGE_SCOPES = ["unreviewed", "working"] as const;
 const JJ_TIMEOUT_MS = 10_000;
 const MARKDOWN_EXTENSIONS = [".md", ".markdown"];
@@ -63,19 +75,21 @@ export function createRequestHandler(options: HandlerOptions) {
 
   return async function handleRequest(request: Request): Promise<Response> {
     const isHead = request.method === "HEAD";
-    if (!isHead && request.method !== "GET") {
+    const url = new URL(request.url);
+    const decoded = decodePathname(url.pathname);
+    if (decoded === null) return answer(isHead, textResponse("Bad request\n", 400));
+
+    // Only the API namespace accepts writes; it checks its own methods.
+    const isApi = decoded.startsWith(RESERVED_PREFIX + API_PREFIX);
+    if (!isHead && request.method !== "GET" && !isApi) {
       return answer(
         isHead,
         textResponse("Method not allowed\n", 405, { Allow: "GET, HEAD" }),
       );
     }
 
-    const url = new URL(request.url);
-    const decoded = decodePathname(url.pathname);
-    if (decoded === null) return answer(isHead, textResponse("Bad request\n", 400));
-
     if (decoded === `/${RESERVED_SEGMENT}` || decoded.startsWith(RESERVED_PREFIX)) {
-      return answer(isHead, await handleReserved(decoded, url, assetsDirectory, root, rootId, rootLabel, devAssets));
+      return answer(isHead, await handleReserved(request, decoded, url, assetsDirectory, root, rootId, rootLabel, devAssets));
     }
 
     return answer(isHead, await handleSource(decoded, url, request.headers, root, assetsDirectory));
@@ -107,6 +121,7 @@ export async function createShowMeServer(options: ServerOptions): Promise<ShowMe
 // --- routes ---
 
 async function handleReserved(
+  request: Request,
   decoded: string,
   url: URL,
   assetsDirectory: string | null,
@@ -121,6 +136,7 @@ async function handleReserved(
     return jsonResponse(body);
   }
   if (name === CHANGES_ROUTE) return handleChanges(url.searchParams.get("scope"), root);
+  if (name.startsWith(API_PREFIX)) return handleApi(request, name, root);
   if (name === "" || name.includes("/")) return textResponse("Not found\n", 404);
 
   const assetPath = await findAsset(assetsDirectory, name);
@@ -129,6 +145,85 @@ async function handleReserved(
   if (!devAssets && CHUNK_NAME.test(name)) response.headers.set("Cache-Control", IMMUTABLE_CACHE_CONTROL);
   return response;
 }
+
+/**
+ * Comment API under `/_show-me/api/comments`: GET lists, POST creates, PATCH `/<id>` edits the
+ * body or the status, DELETE `/<id>` removes. Comments come back with their `outdated`
+ * verdict, computed per request. Bodies are JSON; writes need a same-origin
+ * `Origin` header and a JSON content type, so a page of another origin cannot change comments.
+ */
+async function handleApi(request: Request, name: string, root: string): Promise<Response> {
+  const match = /^api\/comments(?:\/([^/]+))?$/.exec(name);
+  if (!match) return textResponse("Not found\n", 404);
+
+  const id = match[1];
+  const method = request.method;
+  const allowed = id ? ["PATCH", "DELETE"] : ["GET", "HEAD", "POST"];
+  if (!allowed.includes(method)) {
+    return textResponse("Method not allowed\n", 405, { Allow: allowed.join(", ") });
+  }
+  if (method !== "GET" && method !== "HEAD") {
+    const refusal = checkWriteRequest(request, method !== "DELETE");
+    if (refusal) return refusal;
+  }
+
+  try {
+    if (!id && method !== "POST") return jsonResponse({ v: COMMENT_FILE_VERSION, comments: await judgeComments(root, await loadComments(root)) });
+
+    if (method === "DELETE") return jsonResponse(await deleteComment(root, id));
+
+    const body = await readJsonObject(request);
+    if (body === null) return textResponse("Bad request: expected a JSON object\n", 400);
+    if (!id) return jsonResponse(await judgeOne(root, await addComment(root, body as NewReviewComment)), 201);
+    return jsonResponse(await judgeOne(root, await updateComment(root, id, body)));
+  } catch (error) {
+    if (error instanceof StoreError) return textResponse(`${error.message}\n`, STORE_STATUS[error.code]);
+
+    const reason = error instanceof Error ? error.message : String(error);
+    return textResponse(`Could not use ${COMMENT_DIRECTORY}/${COMMENT_FILE_NAME}: ${reason}\n`, 500);
+  }
+}
+
+async function judgeOne(root: string, comment: ReviewComment): Promise<JudgedComment> {
+  return (await judgeComments(root, [comment]))[0];
+}
+
+/** Refuse a write that does not come from a page of this server, or that is not JSON. */
+function checkWriteRequest(request: Request, needsJson: boolean): Response | null {
+  const origin = request.headers.get("Origin");
+  // Compare hosts only: behind a tunnel the browser sees https while the server sees http.
+  if (!origin || originHost(origin) !== new URL(request.url).host) {
+    return textResponse("Forbidden: writes need a same-origin Origin header\n", 403);
+  }
+  if (needsJson && !(request.headers.get("Content-Type") ?? "").toLowerCase().startsWith("application/json")) {
+    return textResponse("Forbidden: writes need the application/json content type\n", 403);
+  }
+  return null;
+}
+
+function originHost(origin: string): string | null {
+  try {
+    return new URL(origin).host;
+  } catch {
+    return null;
+  }
+}
+
+async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
+  try {
+    const value: unknown = await request.json();
+    return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+const STORE_STATUS: Record<StoreErrorCode, number> = {
+  invalid: 400,
+  "not-found": 404,
+  "unsupported-version": 409,
+  corrupt: 500,
+};
 
 async function handleSource(
   decoded: string,
@@ -606,8 +701,9 @@ function textResponse(body: string, status: number, headers: Record<string, stri
   });
 }
 
-function jsonResponse(body: unknown): Response {
+function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
+    status,
     headers: { "Content-Type": "application/json; charset=utf-8", ...BASE_HEADERS },
   });
 }

@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import type { JudgedComment, NewReviewComment } from "../shared/comments.ts";
 import { type ChangesBody, type TreeBody, createShowMeServer, runCommand } from "./serve.ts";
 
 const READER_SHELL = "<!doctype html><title>reader shell</title>";
@@ -801,3 +802,205 @@ async function makeRepository(options: { unreviewed?: boolean } = {}): Promise<s
   await jj(repo, "status");
   return repo;
 }
+
+describe("comment API", () => {
+  const COMMENTS = "/_show-me/api/comments";
+  const NEW_COMMENT: NewReviewComment = {
+    source: { kind: "doc", path: "notes.md" },
+    target: { kind: "section", id: "notes", label: "Notes" },
+    quote: "Notes",
+    prefix: "",
+    suffix: "",
+    body: "Say more.",
+  };
+
+  function write(server: { port: number }, method: string, target: string, body?: unknown, headers: Record<string, string> = {}) {
+    return fetch(`http://127.0.0.1:${server.port}${target}`, {
+      method,
+      headers: { Origin: `http://127.0.0.1:${server.port}`, "Content-Type": "application/json", ...headers },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  }
+
+  test("a comment created through POST is listed by a second server on the same root", async () => {
+    const root = await makeRoot(BASE_LAYOUT);
+    const first = await start(root);
+
+    const created = await write(first, "POST", COMMENTS, NEW_COMMENT);
+    const record = (await created.json()) as JudgedComment;
+
+    expect(created.status).toBe(201);
+    expect(record).toEqual({
+      id: record.id,
+      ...NEW_COMMENT,
+      createdAt: record.createdAt,
+      status: "open",
+      resolution: null,
+      outdated: false,
+    });
+    expect(record.id).toMatch(/^c_[0-9a-f]{6}$/);
+    expect(record.createdAt).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+
+    const second = await start(root);
+    expect(second.port).not.toBe(first.port);
+    const listed = await second.get(COMMENTS);
+    expect(listed.status).toBe(200);
+    expect(listed.headers.get("content-type")).toContain("application/json");
+    expect(await listed.json()).toEqual({ v: 2, comments: [record] });
+  });
+
+  test("GET returns the outdated verdict of each comment, computed per request", async () => {
+    const root = await makeRoot({
+      ...BASE_LAYOUT,
+      "plan.md": "# Design\n\nWe **use bold** text.\n",
+      "src/a.ts": "x\nconst a = 9;\n",
+    });
+    const server = await start(root);
+    const base = { prefix: "", suffix: "", body: "Note.", target: { kind: "section", id: "s" } } as const;
+    const inputs: NewReviewComment[] = [
+      { ...base, source: { kind: "doc", path: "plan.md" }, quote: "use bold" },
+      { ...base, source: { kind: "doc", path: "plan.md" }, quote: "use italics" },
+      { ...base, source: { kind: "doc", path: "src/a.ts" }, target: { kind: "lines", start: 2, end: 2 }, quote: "const a = 9;" },
+      { ...base, source: { kind: "doc", path: "src/a.ts" }, target: { kind: "lines", start: 2, end: 2 }, quote: "const a = 1;" },
+      { ...base, source: { kind: "doc", path: "gone.md" }, quote: "anything" },
+      { ...base, source: { kind: "doc", path: "gone.md" }, target: { kind: "file" }, quote: "" },
+      { ...base, source: { kind: "artifact", path: "Page" }, quote: "rendered" },
+    ];
+    for (const input of inputs) await write(server, "POST", COMMENTS, input);
+
+    const listed = (await (await server.get(COMMENTS)).json()) as { comments: JudgedComment[] };
+    expect(listed.comments.map((comment) => [comment.quote, comment.outdated])).toEqual([
+      ["use bold", false],
+      ["use italics", true],
+      ["const a = 9;", false],
+      ["const a = 1;", true],
+      ["anything", true],
+      ["", false],
+      ["rendered", null],
+    ]);
+
+    await writeFile(path.join(root, "plan.md"), "# Design\n\nWe use nothing.\n");
+    const edited = (await (await server.get(COMMENTS)).json()) as { comments: JudgedComment[] };
+    expect(edited.comments[0].outdated).toBe(true);
+    expect(JSON.parse(await readFile(path.join(root, ".show-me.local/comments.json"), "utf8")).comments[0]).not.toHaveProperty("outdated");
+  });
+
+  test("PATCH edits, resolves and reopens, and DELETE removes", async () => {
+    const root = await makeRoot(BASE_LAYOUT);
+    const server = await start(root);
+    const record = (await (await write(server, "POST", COMMENTS, NEW_COMMENT)).json()) as JudgedComment;
+    const url = `${COMMENTS}/${record.id}`;
+
+    const edited = await write(server, "PATCH", url, { body: "Say less." });
+    expect(await edited.json()).toEqual({ ...record, body: "Say less." });
+
+    const resolved = (await (await write(server, "PATCH", url, { status: "resolved", note: "Done." })).json()) as JudgedComment;
+    expect(resolved).toEqual({
+      ...record,
+      body: "Say less.",
+      status: "resolved",
+      resolution: { note: "Done.", at: resolved.resolution?.at ?? "" },
+    });
+
+    const reopened = await (await write(server, "PATCH", url, { status: "open" })).json();
+    expect(reopened).toEqual({ ...record, body: "Say less." });
+
+    const deleted = await write(server, "DELETE", url, undefined, { "Content-Type": "text/plain" });
+    expect(deleted.status).toBe(200);
+    expect(await (await server.get(COMMENTS)).json()).toEqual({ v: 2, comments: [] });
+  });
+
+  test("reports bad input and unknown ids with their status", async () => {
+    const root = await makeRoot(BASE_LAYOUT);
+    const server = await start(root);
+
+    const missing = await write(server, "PATCH", `${COMMENTS}/c_nope`, { body: "x" });
+    expect(missing.status).toBe(404);
+    expect(await missing.text()).toBe('No comment with id "c_nope". List comments to see the current ids.\n');
+
+    const invalid = await write(server, "POST", COMMENTS, { ...NEW_COMMENT, body: "" });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.text()).toBe("`body` must be non-empty text.\n");
+
+    const notJson = await fetch(`http://127.0.0.1:${server.port}${COMMENTS}`, {
+      method: "POST",
+      headers: { Origin: `http://127.0.0.1:${server.port}`, "Content-Type": "application/json" },
+      body: "{ nope",
+    });
+    expect(notJson.status).toBe(400);
+  });
+
+  test("a PATCH with a bad note changes nothing", async () => {
+    const root = await makeRoot(BASE_LAYOUT);
+    const server = await start(root);
+    const record = (await (await write(server, "POST", COMMENTS, NEW_COMMENT)).json()) as JudgedComment;
+
+    const response = await write(server, "PATCH", `${COMMENTS}/${record.id}`, { body: "Edited.", status: "resolved", note: 7 });
+
+    expect(response.status).toBe(400);
+    expect(await response.text()).toBe("`note` must be text.\n");
+    expect(await (await server.get(COMMENTS)).json()).toEqual({ v: 2, comments: [record] });
+  });
+
+  test("an unexpected failure of the comment file returns a plain-text 500 naming the file", async () => {
+    const root = await makeRoot(BASE_LAYOUT);
+    await mkdir(path.join(root, ".show-me.local/comments.json"), { recursive: true });
+    const server = await start(root);
+
+    const response = await server.get(COMMENTS);
+
+    expect(response.status).toBe(500);
+    expect(response.headers.get("content-type")).toContain("text/plain");
+    expect(await response.text()).toBe(
+      "Could not use .show-me.local/comments.json: EISDIR: illegal operation on a directory, read\n",
+    );
+  });
+
+  test("writes without a same-origin Origin or a JSON type return 403 and change nothing", async () => {
+    const root = await makeRoot(BASE_LAYOUT);
+    const server = await start(root);
+    const record = (await (await write(server, "POST", COMMENTS, NEW_COMMENT)).json()) as JudgedComment;
+    const url = `${COMMENTS}/${record.id}`;
+    const noOrigin = { Origin: "" };
+    const foreign = { Origin: "http://evil.example" };
+
+    const attempts = [
+      write(server, "POST", COMMENTS, NEW_COMMENT, noOrigin),
+      write(server, "POST", COMMENTS, NEW_COMMENT, foreign),
+      write(server, "PATCH", url, { body: "hijacked" }, noOrigin),
+      write(server, "PATCH", url, { body: "hijacked" }, foreign),
+      write(server, "DELETE", url, undefined, noOrigin),
+      write(server, "DELETE", url, undefined, foreign),
+      write(server, "POST", COMMENTS, NEW_COMMENT, { "Content-Type": "text/plain" }),
+      write(server, "PATCH", url, { body: "hijacked" }, { "Content-Type": "text/plain" }),
+    ];
+    for (const response of await Promise.all(attempts)) expect(response.status).toBe(403);
+
+    expect(await (await server.get(COMMENTS)).json()).toEqual({ v: 2, comments: [record] });
+  });
+
+  test("the comment file is never served as a source path", async () => {
+    const root = await makeRoot(BASE_LAYOUT);
+    const server = await start(root);
+    await write(server, "POST", COMMENTS, NEW_COMMENT);
+
+    for (const target of ["/.show-me.local/comments.json", "/.show-me.local/", "/.show-me.local/comments.json?raw=1"]) {
+      expect((await server.get(target)).status).toBe(404);
+      expect((await server.get(target, NAVIGATE)).status).toBe(404);
+    }
+    expect(((await (await server.get("/_show-me/tree")).json()) as TreeBody).paths.some((entry) => entry.includes(".show-me.local"))).toBe(false);
+  });
+
+  test("other methods on the API return 405 and writes outside it still do", async () => {
+    const root = await makeRoot(BASE_LAYOUT);
+    const server = await start(root);
+
+    const put = await write(server, "PUT", COMMENTS, NEW_COMMENT);
+    expect(put.status).toBe(405);
+    expect(put.headers.get("allow")).toBe("GET, HEAD, POST");
+    expect((await write(server, "POST", `${COMMENTS}/c_1`, {})).status).toBe(405);
+    expect((await write(server, "POST", "/_show-me/tree", {})).status).toBe(405);
+    expect((await write(server, "POST", "/notes.md", {})).status).toBe(405);
+    expect((await write(server, "POST", "/_show-me/api/other", {})).status).toBe(404);
+  });
+});

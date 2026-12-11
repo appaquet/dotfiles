@@ -1,13 +1,14 @@
 /**
- * Zero-configuration entry for the shared feedback component.
+ * Zero-configuration entry for the shared comment component.
  *
- * A page needs one module tag. This module mounts a single feedback instance
+ * A page needs one module tag. This module mounts a single comment instance
  * over the page's text and registers the targets the markup already declares,
- * so no host script is required. The explicit `mountFeedback` API in
- * `feedback.js` stays the way to drive a multi-document or custom host.
+ * so no host script is required. Comments are saved by the show-me server under
+ * the page's path. The explicit `mountFeedback` API in `feedback.js` stays the
+ * way to drive a custom host.
  */
 
-import { type FeedbackController, type FeedbackTarget, mountFeedback } from "../web/comments/feedback.ts";
+import { type FeedbackController, type FeedbackTarget, mountFeedback, pagePath } from "../web/comments/feedback.ts";
 
 declare global {
   interface Window {
@@ -33,34 +34,16 @@ async function start(): Promise<void> {
   if (document.documentElement.hasAttribute(MOUNTED_ATTRIBUTE) || window.showMeFeedback) return;
   document.documentElement.setAttribute(MOUNTED_ATTRIBUTE, "");
 
-  const source = pageSource();
+  const source = document.body.dataset.smfbArtifact?.trim() || pagePath();
   const root = document.querySelector<HTMLElement>(ROOT_SELECTOR) ?? document.querySelector("main") ?? document.body;
 
   // The drawer's closed look lives in the stylesheet: a component mounted before
   // that sheet applies paints the drawer in page flow, then slides it away.
   await loadStylesheet();
-  const feedback = mountFeedback({
-    root,
-    artifact: document.body.dataset.smfbArtifact?.trim() || source,
-    title: "Comments",
-  });
+  const feedback = mountFeedback({ root, artifact: source, title: "Comments" });
 
   feedback.setTargets(buildTargets(root, source));
   window.showMeFeedback = feedback;
-}
-
-/** Root-relative page path, which identifies this page in stored comments. */
-function pageSource(): string {
-  let path = window.location.pathname;
-
-  try {
-    path = decodeURIComponent(path);
-  } catch {
-    // A malformed escape keeps the raw path rather than breaking the page.
-  }
-
-  path = path.replace(/^\/+/, "");
-  return path === "" ? "index.html" : path;
 }
 
 /**
@@ -81,11 +64,11 @@ function buildTargets(root: HTMLElement, source: string): FeedbackTarget[] {
     if (!id || seen.has(id)) continue;
 
     seen.add(id);
-    targets.push({ id, label: regionLabel(element, id), sourceId: source, sourceLabel, element });
+    targets.push({ id, label: regionLabel(element, id), sourceLabel, element });
   }
 
   if (targets.length === 0) {
-    targets.push({ id: source, label: sourceLabel, sourceId: source, sourceLabel, element: root });
+    targets.push({ id: source, label: sourceLabel, sourceLabel, element: root });
   }
 
   return targets;

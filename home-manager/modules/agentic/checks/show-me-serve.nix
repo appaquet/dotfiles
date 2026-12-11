@@ -3,7 +3,8 @@
 # Smoke test for the packaged command: it serves the requested folder with the
 # right mode for each path, opens a public tunnel only when asked, and leaves no
 # child process behind. cloudflared is replaced by a local fake so the check
-# stays offline; the per-route protocol cases live in the Bun test suite.
+# stays offline; the per-route protocol cases live in the Bun test suite. The
+# `show-me` agent command is exercised against a comment file with no server running.
 let
   fakeCloudflared = pkgs.writeShellApplication {
     name = "cloudflared";
@@ -48,6 +49,8 @@ let
 
   bundle = import ../tools/show-me/build.nix { inherit pkgs; };
 
+  showMe = import ../tools/show-me/show-me.nix { inherit pkgs; };
+
   testShowMeServe = pkgs.callPackage ../tools/show-me/show-me-serve.nix {
     pkgs = pkgs // {
       cloudflared = fakeCloudflared;
@@ -64,6 +67,7 @@ pkgs.runCommand "show-me-serve-check"
   {
     nativeBuildInputs = [
       testShowMeServe
+      showMe
       pkgs.coreutils
       pkgs.curl
       pkgs.gnugrep
@@ -483,6 +487,31 @@ pkgs.runCommand "show-me-serve-check"
     if (exec 3<>"/dev/tcp/127.0.0.1/$explicit_port") 2>/dev/null; then
       fail "Port $explicit_port is still listening after the restart test."
     fi
+
+    # The agent command reads and resolves comments with no server running.
+    review="$TMPDIR/review"
+    mkdir -p "$review/.show-me.local"
+    printf 'Alpha beta.\n' >"$review/doc.md"
+    cat >"$review/.show-me.local/comments.json" <<'JSON'
+    {"v":2,"comments":[{"id":"c_aaaaaa","source":{"kind":"doc","path":"doc.md"},"target":{"kind":"section","id":"x","label":"Intro"},"quote":"Alpha beta","prefix":"","suffix":"","body":"Check this.","createdAt":"2026-12-02T14:00:00Z","status":"open","resolution":null},{"id":"c_bbbbbb","source":{"kind":"doc","path":"doc.md"},"target":{"kind":"section","id":"y","label":"Gone"},"quote":"vanished text","prefix":"","suffix":"","body":"Old.","createdAt":"2026-12-02T14:00:00Z","status":"open","resolution":null}]}
+    JSON
+    mkdir -p "$TMPDIR/cmd-cwd"
+    ln -s "$review" "$TMPDIR/cmd-cwd/proj"
+
+    ( cd "$TMPDIR/cmd-cwd" && show-me comments ) >"$TMPDIR/comments.out" 2>&1 || fail "show-me comments failed: $(cat "$TMPDIR/comments.out")"
+    grep -q '^### Intro \[c_aaaaaa\]$' "$TMPDIR/comments.out" || fail "show-me comments does not list the open comment with its id."
+    grep -q '^### Gone \[c_bbbbbb\] \[outdated\]$' "$TMPDIR/comments.out" || fail "show-me comments does not mark the outdated comment."
+
+    ( cd "$TMPDIR/cmd-cwd" && show-me resolve c_aaaaaa --note 'Done.' ) >"$TMPDIR/resolve.out" 2>&1 || fail "show-me resolve failed: $(cat "$TMPDIR/resolve.out")"
+    ( cd "$TMPDIR/cmd-cwd" && show-me comments ) >"$TMPDIR/comments.out" 2>&1
+    if grep -q 'c_aaaaaa' "$TMPDIR/comments.out"; then
+      fail "show-me comments still lists the resolved comment."
+    fi
+
+    if ( cd "$TMPDIR" && show-me comments ) >"$TMPDIR/noroot.out" 2>&1; then
+      fail "show-me comments succeeded without a review root."
+    fi
+    grep -q -- '--root' "$TMPDIR/noroot.out" || fail "The missing-root error does not name --root."
 
     touch "$out"
   ''

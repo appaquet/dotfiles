@@ -17,6 +17,7 @@ let
       (lib.fileset.difference (lib.fileset.unions [
         ./web
         ./includes
+        ./shared
       ]) (lib.fileset.fileFilter (file: lib.hasSuffix ".test.ts" file.name) ./.))
     ];
   };

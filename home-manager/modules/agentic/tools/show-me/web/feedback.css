@@ -16,6 +16,7 @@
   --smfb-accent-soft: rgba(45, 212, 191, 0.15);
   --smfb-accent-border: rgba(45, 212, 191, 0.5);
   --smfb-focus: rgba(45, 212, 191, 0.8);
+  --smfb-danger: #fb7185;
   --smfb-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
   --smfb-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --smfb-mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
@@ -139,6 +140,36 @@
   box-shadow: var(--smfb-shadow);
 }
 
+.smfb-place {
+  margin: 0 0 0.3rem;
+  color: var(--smfb-faint);
+  font-family: var(--smfb-mono);
+  font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}
+
+.smfb-error {
+  margin: 0.4rem 0 0;
+  color: var(--smfb-danger);
+  font-size: 0.82rem;
+}
+
+.smfb-error[hidden] {
+  display: none;
+}
+
+/* Quotes keep their line breaks; quoted lines of a file also keep their indentation. */
+.smfb-quote,
+.smfb-item-quote {
+  white-space: pre-wrap;
+}
+
+.smfb-quote.smfb-code,
+.smfb-item-quote.smfb-code {
+  font-family: var(--smfb-mono);
+  font-size: 0.76rem;
+}
+
 .smfb-quote {
   display: block;
   margin-bottom: 0.4rem;
@@ -218,6 +249,38 @@
   flex: 1;
   overflow-y: auto;
   padding: 0.6rem 0.9rem;
+}
+
+.smfb-group + .smfb-group {
+  margin-top: 0.9rem;
+}
+
+.smfb-group-title {
+  margin: 0;
+  color: var(--smfb-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+summary.smfb-group-title {
+  cursor: pointer;
+}
+
+.smfb-group-hint {
+  margin: 0.15rem 0 0;
+  color: var(--smfb-faint);
+  font-size: 0.78rem;
+}
+
+.smfb-item-resolution {
+  margin: 0.3rem 0 0;
+  color: var(--smfb-muted);
+  font-size: 0.82rem;
+}
+
+.smfb-item-note {
+  min-height: 0;
+  margin-top: 0.35rem;
 }
 
 .smfb-item {
@@ -325,10 +388,19 @@
   border-top: 1px solid var(--smfb-border);
 }
 
+.smfb-footer .smfb-btn {
+  flex: none;
+}
+
 .smfb-status {
   align-self: center;
   color: var(--smfb-accent);
   font-size: 0.8rem;
+}
+
+.smfb-status.smfb-status-error,
+.smfb-load-error {
+  color: var(--smfb-danger);
 }
 
 @media (max-width: 40rem) {

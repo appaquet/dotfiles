@@ -9,6 +9,7 @@ let
   agentic-proj-create = import ./proj-create.nix { inherit pkgs docsRootLib; };
   pi-session-query = import ./pi-session-query.nix { inherit pkgs; };
   showMeServe = import ./show-me/show-me-serve.nix { inherit pkgs; };
+  showMe = import ./show-me/show-me.nix { inherit pkgs; };
 in
 {
   home.packages = [
@@ -19,5 +20,6 @@ in
     agentic-proj-create
     pi-session-query
     showMeServe
+    showMe
   ];
 }

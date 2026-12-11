@@ -8,7 +8,7 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 
-import { type FeedbackController, type FeedbackPlace, type FeedbackTarget, mountFeedback } from "../comments/feedback.ts";
+import { type CommentDraft, type FeedbackController, type FeedbackPlace, type FeedbackTarget, mountFeedback } from "../comments/feedback.ts";
 import { mountDiagrams } from "../diagrams/diagrams.ts";
 import { requireElement } from "../dom.ts";
 import { type Panel, clampPanelWidth, loadPanelWidth, savePanelWidth } from "./width.ts";
@@ -34,6 +34,7 @@ const TREE_ENDPOINT = "/_show-me/tree";
 const CHANGES_ENDPOINT = "/_show-me/changes";
 const HEADING_PATTERN = /^H[1-6]$/;
 const HEADING_SELECTOR = "h1, h2, h3, h4, h5, h6";
+const TEXT_ROW_SELECTOR = ".smd-text-line";
 
 /** The served root's identity and every file path it holds, from the tree endpoint. */
 type Inventory = { root: { id: string; label: string }; paths: string[] };
@@ -58,6 +59,9 @@ type TreeNode = { folders: Map<string, TreeNode>; files: { name: string; path: s
 type TreeView = { changed: Map<string, Change>; folderCounts: Map<string, number>; filtered: boolean };
 
 type OutlineParent = { rank: number; item: HTMLLIElement; list: HTMLUListElement | null };
+
+/** Lines picked from the line numbers of the text view; `anchor` is where a shift-click range starts. */
+type LinePick = { anchor: number; start: number; end: number; token: number };
 
 const els = {
   nav: requireElement(document, ".smd-nav"),
@@ -98,6 +102,8 @@ const reader: {
   token: number;
   abort: AbortController | null;
   feedback: FeedbackController | null;
+  linePick: LinePick | null;
+  linePicks: number;
   openFolders: Set<string>;
   changes: ChangesState;
   changePrefs: ChangePrefs;
@@ -111,6 +117,8 @@ const reader: {
   token: 0,
   abort: null,
   feedback: null,
+  linePick: null,
+  linePicks: 0,
   openFolders: new Set(),
   // Changed files of the selected set; `available` is false outside a jj repository.
   changes: { available: false, files: [], error: "" },
@@ -146,9 +154,9 @@ async function start(): Promise<void> {
   initChangesToolbar();
   reader.feedback = mountFeedback({
     root: () => els.doc,
-    artifact: reader.root.id,
+    sourceKind: "doc",
     title: "Comments",
-    onNavigate: navigateToTarget,
+    onNavigate: navigateToPlace,
   });
 
   els.navToggle.addEventListener("click", toggleNavigation);
@@ -173,6 +181,8 @@ async function start(): Promise<void> {
   window.addEventListener("beforeunload", warnAboutUnsavedComments);
   window.addEventListener("hashchange", () => scrollToFragment(location.hash));
   document.addEventListener("click", interceptDocumentLink);
+  els.doc.addEventListener("mousedown", holdLineNumberPress);
+  els.doc.addEventListener("click", pickLine);
   initPanelResize();
   loadChanges();
   await showDocument(location.pathname + location.search + location.hash, { push: false });
@@ -187,8 +197,11 @@ async function showDocument(target: string, { push }: { push: boolean }): Promis
   const abort = (reader.abort = new AbortController());
 
   setState("loading", "Loading this file…");
+  clearLinePick();
+  reader.feedback?.setFileSource(null);
   els.doc.replaceChildren();
   delete els.doc.dataset.view;
+  delete els.doc.dataset.ownComments;
   els.outlineList.replaceChildren();
   els.outline.hidden = true;
   els.outlineToggle.hidden = true;
@@ -226,9 +239,10 @@ async function showDocument(target: string, { push }: { push: boolean }): Promis
   updateViewSwitch(url);
   document.title = `${fileName(url.pathname)} · ${reader.root.label}`;
 
+  reader.feedback?.setFileSource({ kind: "doc", path: reader.currentPath });
   if (content.view !== "markdown") {
-    reader.feedback?.setTargets([]);
     renderFile(content, url);
+    reader.feedback?.setTargets(content.view === "text" ? [lineTarget()] : []);
     setState(null, "");
     if (content.view === "text") void highlightElement(requireElement(els.doc, ".smd-text"), languageForPath(url.pathname), { signal: abort.signal });
   } else if (content.text.trim() === "") {
@@ -504,15 +518,8 @@ function buildSections(): FeedbackTarget[] {
       if (isHeading) {
         const heading = node as Element;
         const label = headingLabel(heading);
-        const targetId = `${reader.currentPath}#${heading.id}`;
-        section.dataset.targetId = targetId;
-        targets.push({
-          id: targetId,
-          label,
-          sourceId: reader.currentPath,
-          sourceLabel: reader.currentPath,
-          element: section,
-        });
+        section.dataset.targetId = heading.id;
+        targets.push({ id: heading.id, label, sourceId: reader.currentPath, element: section });
       }
     }
     section.append(node);
@@ -542,7 +549,12 @@ function renderFile(content: LoadedFile, url: URL): void {
     const frame = document.createElement("iframe");
     frame.className = "smd-frame";
     frame.title = fileName(url.pathname);
-    if (content.view === "html") frame.addEventListener("load", () => watchFrameLinks(frame));
+    if (content.view === "html") {
+      frame.addEventListener("load", () => {
+        watchFrameLinks(frame);
+        markOwnComments(frame);
+      });
+    }
     frame.src = raw + url.hash;
     els.doc.append(frame);
     return;
@@ -572,9 +584,10 @@ function renderText(text: string): HTMLPreElement {
   pre.className = "smd-text";
   const code = document.createElement("code");
   const lines = text.endsWith("\n") ? text.slice(0, -1).split("\n") : text.split("\n");
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     const row = document.createElement("span");
     row.className = "smd-text-line";
+    row.dataset.line = String(index + 1);
     row.textContent = `${line}\n`;
     code.append(row);
   }
@@ -870,21 +883,17 @@ function readerLink(target: EventTarget | null, base: string): URL | null {
   return url;
 }
 
-async function navigateToTarget({ targetId }: FeedbackPlace): Promise<void> {
-  const separator = targetId.indexOf("#");
-  const documentPath = separator === -1 ? targetId : targetId.slice(0, separator);
-  const fragment = separator === -1 ? "" : targetId.slice(separator + 1);
+async function navigateToPlace({ sourceId, targetId, target }: FeedbackPlace): Promise<void> {
+  // Line numbers belong to the text view, which Markdown and HTML show as their source.
+  const search = target.kind === "lines" && hasSourceView(`/${sourceId}`) ? "?view=source" : "";
+  const fragment = targetId === "" ? "" : `#${targetId}`;
 
-  if (documentPath !== reader.currentPath) {
-    await showDocument(`/${documentPath}${fragment === "" ? "" : `#${fragment}`}`, { push: true });
-    return;
+  if (sourceId !== reader.currentPath || search !== reader.currentSearch) {
+    await showDocument(`/${sourceId}${search}${fragment}`, { push: true });
+  } else if (targetId !== "") {
+    findSection(targetId)?.scrollIntoView({ block: "start", behavior: reader.reducedMotion ? "auto" : "smooth" });
   }
-
-  const section = findSection(targetId);
-  section?.scrollIntoView({
-    block: "start",
-    behavior: reader.reducedMotion ? "auto" : "smooth",
-  });
+  if (target.kind === "lines" && sourceId === reader.currentPath) showLines(target.start, target.end);
 }
 
 function findSection(targetId: string): HTMLElement | undefined {
@@ -923,9 +932,133 @@ function fragmentTarget(hash: string): HTMLElement | null {
 
 function warnAboutUnsavedComments(event: BeforeUnloadEvent): void {
   if (!reader.feedback || reader.feedback.isPersistent()) return;
-  if (reader.feedback.getComments().length === 0) return;
   event.preventDefault();
   event.returnValue = "";
+}
+
+// --- comments ---
+
+/** The text view as one line target: a selected passage there becomes a comment on its lines. */
+function lineTarget(): FeedbackTarget {
+  return {
+    id: reader.currentPath,
+    label: reader.currentPath,
+    sourceId: reader.currentPath,
+    element: requireElement(els.doc, ".smd-text"),
+    lineOf: lineOfNode,
+  };
+}
+
+/** The 1-based line holding a selection endpoint, from the row it sits in. */
+function lineOfNode(node: Node, offset: number): number | null {
+  const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  let row = element?.closest<HTMLElement>(TEXT_ROW_SELECTOR) ?? null;
+
+  // An endpoint between rows sits on their container, with the row as its child.
+  if (!row && node.nodeType === Node.ELEMENT_NODE) {
+    const child = node.childNodes[offset] ?? node.lastChild;
+    if (child instanceof Element) row = child.closest<HTMLElement>(TEXT_ROW_SELECTOR) ?? child.querySelector<HTMLElement>(TEXT_ROW_SELECTOR);
+  }
+  return row ? Number(row.dataset.line) : null;
+}
+
+/** Keeps a press on a line number from moving the caret or extending a selection, which shift-click would do. */
+function holdLineNumberPress(event: MouseEvent): void {
+  if (lineNumberRow(event)) event.preventDefault();
+}
+
+/** A click on a line number picks that line; shift-click extends the pick to a range. */
+function pickLine(event: MouseEvent): void {
+  const row = lineNumberRow(event);
+  if (!row) {
+    clearLinePick();
+    return;
+  }
+
+  // The press kept any selected text; a picked line replaces it.
+  window.getSelection()?.removeAllRanges();
+  const line = Number(row.dataset.line);
+  const anchor = event.shiftKey && reader.linePick ? reader.linePick.anchor : line;
+  setLinePick(anchor, line);
+}
+
+/** Marks the picked lines and offers a comment on them, with the Comment button beside the last one. */
+function setLinePick(anchor: number, line: number): void {
+  const rows = textRows();
+  const start = Math.min(anchor, line);
+  const end = Math.max(anchor, line);
+  const token = (reader.linePicks += 1);
+  reader.linePick = { anchor, start, end, token };
+  markLines(rows, start, end, "smd-line-picked");
+
+  const last = rows[end - 1].getBoundingClientRect();
+  const gutter = gutterWidth(rows[end - 1]);
+  const draft: CommentDraft = {
+    source: { kind: "doc", path: reader.currentPath },
+    target: { kind: "lines", start, end },
+    quote: rows.slice(start - 1, end).map(rowText).join("\n"),
+    prefix: "",
+    suffix: "",
+  };
+  // The pick ends with its comment; a newer pick owns the marks by then.
+  reader.feedback?.offerComment(draft, new DOMRect(last.left + gutter, last.top, last.width - gutter, last.height), () => {
+    if (reader.linePick?.token !== token) return;
+    reader.linePick = null;
+    markLines(textRows(), 0, -1, "smd-line-picked");
+  });
+}
+
+function clearLinePick(): void {
+  if (!reader.linePick) return;
+  reader.feedback?.dismissOffer();
+  reader.linePick = null;
+  markLines(textRows(), 0, -1, "smd-line-picked");
+}
+
+/** Scrolls to a line range of the text view and marks it, for a comment opened from the drawer. */
+function showLines(start: number, end: number): void {
+  const rows = textRows();
+  const first = rows[start - 1];
+  if (!first) return;
+  markLines(rows, start, end, "smd-line-linked");
+  first.scrollIntoView({ block: "center", behavior: reader.reducedMotion ? "auto" : "smooth" });
+}
+
+/** The text row whose line number the event hit, or null for a press on the code itself. */
+function lineNumberRow(event: MouseEvent): HTMLElement | null {
+  if (event.button !== 0) return null;
+  // Mouse events target elements, never text nodes.
+  const row = (event.target as Element | null)?.closest?.<HTMLElement>(TEXT_ROW_SELECTOR);
+  if (!row) return null;
+  return event.clientX - row.getBoundingClientRect().left <= gutterWidth(row) ? row : null;
+}
+
+/** Width of a row's line number column, drawn by its `::before`. */
+function gutterWidth(row: Element): number {
+  const gutter = getComputedStyle(row, "::before");
+  return parseFloat(gutter.width) + parseFloat(gutter.marginRight);
+}
+
+function textRows(): HTMLElement[] {
+  return [...els.doc.querySelectorAll<HTMLElement>(TEXT_ROW_SELECTOR)];
+}
+
+/** Gives rows `start` to `end` (1-based, inclusive) the class and takes it from every other row. */
+function markLines(rows: HTMLElement[], start: number, end: number, className: string): void {
+  rows.forEach((row, index) => row.classList.toggle(className, index + 1 >= start && index + 1 <= end));
+}
+
+function rowText(row: Element): string {
+  return (row.textContent ?? "").replace(/\n$/, "");
+}
+
+/** Notes that a framed page mounted its own comments, whose button replaces the reader's. */
+function markOwnComments(frame: HTMLIFrameElement): void {
+  try {
+    if (frame.contentDocument?.documentElement.hasAttribute("data-smfb-mounted")) els.doc.dataset.ownComments = "";
+  } catch {
+    // A page the reader cannot read keeps the reader's button.
+  }
 }
 
 // --- source view ---

@@ -4,5 +4,5 @@
     "lib": ["ESNext"],
     "types": ["bun"]
   },
-  "include": ["server/**/*.ts"]
+  "include": ["cli/**/*.ts", "server/**/*.ts", "shared/**/*.ts"]
 }

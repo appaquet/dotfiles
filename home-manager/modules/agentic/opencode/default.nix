@@ -62,6 +62,12 @@ let
         "agentic-proj-docs *"
       ];
 
+      showMe = mkAllow [
+        "show-me comments"
+        "show-me comments *"
+        "show-me resolve *"
+      ];
+
       dev = {
         nix = mkAllow [
           "nix eval *"
@@ -159,6 +165,7 @@ let
       planner =
         bash.shellRead
         // bash.projectDocs
+        // bash.showMe
         // bash.vcs.jjRead
         // bash.vcs.jjWrite
         // bash.vcs.ghRead
@@ -172,6 +179,7 @@ let
       developer =
         bash.shellRead
         // bash.projectDocs
+        // bash.showMe
         // bash.dev.nix
         // bash.dev.rust
         // bash.dev.go
