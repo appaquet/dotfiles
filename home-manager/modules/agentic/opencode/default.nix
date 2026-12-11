@@ -135,6 +135,20 @@ let
           "gh pr view *"
           "gh pr checks *"
           "gh pr diff *"
+          "gh pr status *"
+          "gh issue list *"
+          "gh issue view *"
+          "gh run list *"
+          "gh run view *"
+          "gh workflow list *"
+          "gh workflow view *"
+          "gh repo view *"
+          "gh release list *"
+          "gh release view *"
+          "gh search *"
+          "gh api repos/*/comments*"
+          "gh api repos/*/reviews*"
+          "gh api graphql *"
         ];
 
         ghWrite = mkAllow [

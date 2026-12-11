@@ -113,7 +113,7 @@
 
           * Project files: always reference relevant project files rather than copying their contents into sub-agent prompts. Project and phase documentation remain main-agent-owned. Other documentation may be delegated according to agent descriptions.
 
-          * Sub-agent output to me: I don't see the output of sub-agents. When debrifinging me, assume I need full context agent. Follow ${
+          * Sub-agent output to me: I DON'T SEE THE OUTPUT OF SUB-AGENTS. When asking/debrifing me, I need full context. Follow ${
             scope.blocks."user-briefing".reference
           }.
       '';

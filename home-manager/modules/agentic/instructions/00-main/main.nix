@@ -22,7 +22,7 @@
 
         NEVER bring secret values into the context window: do not read/decrypt secrets files, env credentials, tokens, keys, passwords, npmrc, etc., unless explicitly approved it this session. If done on mistake, notify me.
 
-        NEVER access an external service using credentials without my explicit approval (read-only or state-changing); public resources (public registries, repos, and web content) are fine to access.
+        NEVER access an external service using credentials without my explicit approval (read-only or state-changing); public resources (public registries, repos, and web content) are fine to access. Exception: read-only `gh` (GitHub) commands need no approval; `gh` writes still do.
 
         NEVER revert changes that you don't recognize. Concurrent work is done in same folder, they may be mine OR another agent.
 
