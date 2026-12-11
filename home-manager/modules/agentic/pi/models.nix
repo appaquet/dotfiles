@@ -189,38 +189,38 @@ in
         };
       };
 
-      claude = {
+      claude-credits = {
         main = {
-          model = "anthropic/claude-opus-5-5";
+          model = "anthropic-credits/claude-opus-5-5";
           thinking = "medium";
         };
         remap = {
           "scoped/junior" = {
-            model = "anthropic/claude-haiku-5-5";
+            model = "anthropic-credits/claude-haiku-5-5";
             thinking = "medium";
           };
           "scoped/summary" = {
-            model = "anthropic/claude-haiku-5-5";
+            model = "anthropic-credits/claude-haiku-5-5";
             thinking = "medium";
           };
           "scoped/mid" = {
-            model = "anthropic/claude-sonnet-5-5";
+            model = "anthropic-credits/claude-sonnet-5-5";
             thinking = "medium";
           };
           "scoped/senior" = {
-            model = "anthropic/claude-opus-5-5";
+            model = "anthropic-credits/claude-opus-5-5";
             thinking = "medium";
           };
           "scoped/staff" = {
-            model = "anthropic/claude-opus-5-5";
+            model = "anthropic-credits/claude-opus-5-5";
             thinking = "high";
           };
           "scoped/principal" = {
-            model = "anthropic/claude-fable-5-1";
+            model = "anthropic-credits/claude-fable-5-1";
             thinking = "high";
           };
           "scoped/reviewer" = {
-            model = "anthropic/claude-opus-5-5";
+            model = "anthropic-credits/claude-opus-5-5";
             thinking = "high";
           };
         };
