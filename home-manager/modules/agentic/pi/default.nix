@@ -40,6 +40,7 @@ in
         reasoningDrops = true;
       };
       quietStartup = "header";
+      radiusIntroShown = true;
       tuiMode = "fullscreen";
     };
   };
