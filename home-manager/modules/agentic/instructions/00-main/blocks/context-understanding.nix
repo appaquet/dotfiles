@@ -5,7 +5,7 @@
       heading = "Context understanding";
 
       content = ''
-        Use the checklist to report understanding before and after improving it. 10/10 means ready for the next planned step, with no unresolved decisions blocking it, not exhaustive knowledge.
+        Use the checklist to report understanding before and after improving it. 10/10 means ready for the next planned step, with no unresolved decisions of mine blocking it, not exhaustive knowledge. Decisions you own never block it: make them.
         Prioritize web search for tool/library/framework usage since may have changed since cutoff.
       '';
 
@@ -20,6 +20,7 @@
         * [ ] Have test strategy used to iterate: [describe approach]
         * [ ] Know which files to modify: [list files]
         * [ ] Know success criteria / ACs: [state acceptance criteria per task]
+        * [ ] Decisions: mine resolved, yours made and recorded: [list decisions you made, one line each]
         * [ ] Have web searched to ensure fresh decisions: [list search queries and key findings]
       '';
     };

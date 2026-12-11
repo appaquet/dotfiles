@@ -38,6 +38,8 @@
 
         ${scope.blocks."pre-flight".embed}
 
+        ${scope.blocks."decision-ownership".embed}
+
         ${scope.blocks."clarification-procedure".embed}
 
         ${scope.blocks."context-understanding".embed}

@@ -46,7 +46,9 @@
              * Add new tasks discovered to phase doc
              * Note critical decisions
              * Before marking task done: verify each AC sub-item passes
-           * If deviating or overcomplicating, STOP and update user
+           * If a deviation changes scope or a decision ${
+             scope.blocks."decision-ownership".reference
+           } gives me, or the work is overcomplicating, STOP and update user; otherwise decide, record it in the phase doc and continue
            * If any decisions or discoveries, update project/phase doc
            * Reviewers can be used, but needs to follow ${scope.blocks."reviewer-budget".reference}
            * If an agent is stuck, review the evidence it returned. Resolve the blocker and resume it, or reselect using ${

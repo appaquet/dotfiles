@@ -14,7 +14,9 @@
 
         * Record questions and answers following ${scope.skills."project-docs".reference}.
 
-        * List/understand/ask for requirements and acceptance criteria.
+        * Derive requirements and acceptance criteria; ask only about the gaps ${
+          scope.blocks."decision-ownership".reference
+        } gives me.
         * Note all planning decisions, questions and answers, investigation outcomes, key decisions, etc.
 
         * Break into logical phases.

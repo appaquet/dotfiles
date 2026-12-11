@@ -79,6 +79,9 @@
 
           * Common
             * Main agent leads the decision making with the user, owns project docs and version control
+            * Resolve technical uncertainties returned by sub-agents yourself, or with a higher-tier dev agent, per ${
+              scope.blocks."decision-ownership".reference
+            }; bring me only mine
             * You should NEVER delegate project files read/edits to sub-agents since you're the project manager
 
           * In doubt

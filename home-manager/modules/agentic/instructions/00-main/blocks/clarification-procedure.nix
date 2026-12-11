@@ -8,9 +8,13 @@
       taggedContent = ''
         * Resolve factual gaps from code, docs, prior decisions, and permitted research before asking the user. Don't reconfirm explicit decisions.
 
-        * Use established patterns for routine, low-risk choices. State consequential assumptions rather than asking about every implementation detail.
+        * Make the decisions ${
+          scope.blocks."decision-ownership".reference
+        } gives you; state consequential assumptions instead of asking.
 
-        * Ask only for missing information or decisions that materially affect scope, behavior, risk, or user-owned trade-offs. Required approvals still apply. When needed, ${scope.harness.prose.questions.request}.
+        * Ask only for missing information or decisions ${
+          scope.blocks."decision-ownership".reference
+        } gives me. Required approvals still apply. When needed, ${scope.harness.prose.questions.request}.
 
         * When a choice is better shown than described (layout, look, spacing, color, composition, options side by side), show it with ${
           scope.skills."show-me".reference
