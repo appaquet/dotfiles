@@ -31,7 +31,6 @@ in
 
     settings = {
       doubleEscapeAction = "tree";
-      enableInstallTelemetry = false;
       hideThinkingBlock = false;
       notices = {
         cacheMisses = true;
@@ -40,7 +39,6 @@ in
         reasoningDrops = true;
       };
       quietStartup = "header";
-      radiusIntroShown = true;
       tuiMode = "fullscreen";
     };
   };
