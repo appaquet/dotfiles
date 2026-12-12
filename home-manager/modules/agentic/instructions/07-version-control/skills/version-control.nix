@@ -4,7 +4,7 @@
     main =
       { scope }:
       {
-        description = "Use this skill the moment you are about to run a version-control command (jj & git), including need to look at repository state: status, log, diffs, commits, branches, merges, rebase intent, etc.";
+        description = "Use this skill the moment you are about to run a version-control command (jj & git) or a `gh` pull request command, including need to look at repository state: status, log, diffs, commits, branches, merges, rebase intent, etc.";
         content = ''
           # Version Control (Jujutsu)
 
@@ -119,7 +119,7 @@
           * Unreviewed stack against its base: `jj-diff-unreviewed --git` (`--stat` for files); with no pending work it prints a notice and exits
           * Base of the unreviewed stack: `jj-unreviewed-base` (last reviewed ancestor of the current line; `trunk()` when the whole line is agent work; empty output when there is no pending agent work) — feeds `jj-diff-unreviewed` and the nvim `<leader>gdu` diffview review
 
-          For `gh`, use `$(jj-current-branch)` because git is detached.
+          For `gh`, use `$(jj-current-branch)` because git is detached. To wait on a pull request, use `gh event listen` and read its `--help` first; `gh pr checks --watch` ends when checks finish, never on merge.
 
           ## Conflicts
 

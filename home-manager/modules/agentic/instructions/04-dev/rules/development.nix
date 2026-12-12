@@ -27,7 +27,7 @@
           scope.skills."review-comments".reference
         }
 
-        * When you wait on or poll something, bound it and make sure it watches what you started and can actually end; otherwise a broken wait silently runs forever
+        * When you wait on or poll something, first confirm from the tool's help what ends the wait, and that it ends on the outcome you were asked for, not on an earlier step. Bound it and make sure it watches what you started; otherwise a broken wait silently runs forever
 
         ${scope.blocks."code-insert-checklist".embed}
 
