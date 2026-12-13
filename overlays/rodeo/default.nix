@@ -4,7 +4,7 @@
   fetchurl,
 }:
 let
-  version = "0.2.1";
+  version = "0.2.2";
 
   # Map Nix system -> upstream release asset suffix and content hash.
   # https://github.com/lukeed/rodeo
@@ -13,15 +13,15 @@ let
   assets = {
     x86_64-linux = {
       name = "x86_64-unknown-linux-musl";
-      hash = "sha256-0r7u6VCW4N8f9w5BbjIY+Xh8olC8hmunHAH/yBxYNco=";
+      hash = "sha256-eE+1I7z+f0I/Qoh3meu7mxRC+czN+yr+al39dvdGCsM=";
     };
     aarch64-linux = {
       name = "aarch64-unknown-linux-musl";
-      hash = "sha256-Sl9ltclymgrKnl+B1LVp324oMbZBe2E2VXayUR8A6YM=";
+      hash = "sha256-XueRvR2w10vcsP/HBvzZrJhBK3nda4/fasD6LrMDOXs=";
     };
     aarch64-darwin = {
       name = "aarch64-apple-darwin";
-      hash = "sha256-4MpHzDw69SMu7KbseGm+pE41RgHz8F5d/B9frAz2Xow=";
+      hash = "sha256-PDmwr/m7TJ5r//mibatJ6wI81zXtQyflgPyVBIU5EyE=";
     };
   };
 
