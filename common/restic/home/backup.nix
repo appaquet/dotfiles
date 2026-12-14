@@ -19,6 +19,12 @@ let
         default = null;
         description = "Override default prune options";
       };
+
+      timeout = lib.mkOption {
+        type = lib.types.str;
+        default = "6h";
+        description = "Maximum backup run duration (coreutils timeout syntax), after which restic is interrupted";
+      };
     };
   };
 
@@ -50,15 +56,26 @@ let
       excludeIfPresentArgs = lib.concatMapStringsSep " " (
         p: "--exclude-if-present '${p}'"
       ) resticLib.defaultExcludeIfPresent;
+      lockFile = "${config.xdg.cacheHome}/restic/${hostname}-${name}.lock";
     in
     pkgs.writeShellScriptBin "restic-${hostname}-${name}-backup" ''
       set -euo pipefail
 
+      # Single instance: scheduled runs must not pile up when one is slow. The lock is held
+      # through fd 9, inherited by restic, and released when it exits
+      mkdir -p "$(dirname ${lockFile})"
+      exec 9>${lockFile}
+      if ! ${pkgs.flock}/bin/flock -n 9; then
+        echo "restic-${hostname}-${name}-backup: another backup is already running, skipping"
+        exit 0
+      fi
+
       # Initialize repo if needed (idempotent)
       ${wrapper}/bin/restic-${hostname}-${name} snapshots >/dev/null 2>&1 || ${wrapper}/bin/restic-${hostname}-${name} init
 
-      # Run backup
-      exec ${wrapper}/bin/restic-${hostname}-${name} backup \
+      # Run backup, interrupted with SIGINT past the timeout so restic releases its repository lock
+      exec ${pkgs.coreutils}/bin/timeout --signal=INT --kill-after=5m ${backup.timeout} \
+        ${wrapper}/bin/restic-${hostname}-${name} backup \
         ${excludeArgs} \
         ${excludeIfPresentArgs} \
         ${lib.concatStringsSep " " (map lib.escapeShellArg backup.paths)} \
