@@ -39,7 +39,35 @@ permissions:
   pull-requests: write
 
 jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          token: ${{ secrets.GH_PAT }}
+
+      - uses: $/.github/actions/nix-setup
+        with:
+          github-token: ${{ secrets.GH_PAT }}
+
+      - name: Resolve and guard the candidate lock
+        env:
+          BUMP_INPUTS: ${{ inputs.bump_inputs }}
+        run: |
+          python3 -B -m unittest discover -s .github/scripts
+          python3 .github/scripts/flake-lock-guard.py --update "$BUMP_INPUTS" > lock-changes
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: guarded-lock
+          path: |
+            flake.lock
+            lock-changes
+          if-no-files-found: error
+
   build_home:
+    needs: resolve
     if: inputs.build_home
     strategy:
       matrix:
@@ -69,27 +97,24 @@ jobs:
 
       - name: Building Home Manager baseline
         run: |
-          set -xe
+          set -xe -o pipefail
           HOST="${{ matrix.pair.host }}" ./x home build --cores 0 --max-jobs 1 --print-build-logs --verbose 2>&1 | tee build.log
           mv result result-before
 
-      - name: Update flakes
-        run: |
-          set -xe
-          # The lock guard diffs the pre- and post-update locks; stash the pre-update copy first.
-          cp flake.lock flake-lock.pre
-          nix flake update ${{ inputs.bump_inputs }}
+      - name: Download guarded lock
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: guarded-lock
+          path: candidate
 
-      - name: Guard lock changes
-        run: |
-          set -xe
-          python3 .github/scripts/flake-lock-guard.py ${{ inputs.bump_inputs }} flake-lock.pre flake.lock
+      - run: cp candidate/flake.lock flake.lock
 
       - name: Building Home Manager new
         run: |
-          set -xe
+          set -xe -o pipefail
           HOST="${{ matrix.pair.host }}" ./x home build --cores 0 --max-jobs 1 --print-build-logs --verbose 2>&1 | tee build-new.log
           mv result result-after
+          cmp candidate/flake.lock flake.lock
 
       - name: Diffing...
         run: |
@@ -117,13 +142,8 @@ jobs:
           path: "${{ matrix.pair.host }}-home-diff"
           if-no-files-found: ignore # no files means no diff
 
-      - name: Add flake.lock
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: "${{ matrix.pair.host }}-flake"
-          path: "flake.lock"
-
   check_home:
+    needs: resolve
     if: ${{ !inputs.build_home }}
     strategy:
       matrix:
@@ -154,30 +174,22 @@ jobs:
           set -xe
           HOST="${{ matrix.pair.host }}" ./x home check
 
-      - name: Update flakes
-        run: |
-          set -xe
-          # The lock guard diffs the pre- and post-update locks; stash the pre-update copy first.
-          cp flake.lock flake-lock.pre
-          nix flake update ${{ inputs.bump_inputs }}
+      - name: Download guarded lock
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: guarded-lock
+          path: candidate
 
-      - name: Guard lock changes
-        run: |
-          set -xe
-          python3 .github/scripts/flake-lock-guard.py ${{ inputs.bump_inputs }} flake-lock.pre flake.lock
+      - run: cp candidate/flake.lock flake.lock
 
       - name: Checking Home Manager new
         run: |
           set -xe
           HOST="${{ matrix.pair.host }}" ./x home check
-
-      - name: Add flake.lock
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: "${{ matrix.pair.host }}-flake"
-          path: "flake.lock"
+          cmp candidate/flake.lock flake.lock
 
   build_nixos:
+    needs: resolve
     if: inputs.build_nixos
     strategy:
       matrix:
@@ -209,17 +221,13 @@ jobs:
           nix-collect-garbage # free up intermediary, since we're low on disk on gha
           mv result result-before
 
-      - name: Update flakes
-        run: |
-          set -xe
-          # The lock guard diffs the pre- and post-update locks; stash the pre-update copy first.
-          cp flake.lock flake-lock.pre
-          nix flake update ${{ inputs.bump_inputs }}
+      - name: Download guarded lock
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: guarded-lock
+          path: candidate
 
-      - name: Guard lock changes
-        run: |
-          set -xe
-          python3 .github/scripts/flake-lock-guard.py ${{ inputs.bump_inputs }} flake-lock.pre flake.lock
+      - run: cp candidate/flake.lock flake.lock
 
       - name: Refresh caddy hash
         run: |
@@ -235,6 +243,7 @@ jobs:
           set -xe
           HOST="${{ matrix.pair.host }}" ./x nixos build --cores 0 --max-jobs 1 # limiting concurrency to prevent freezes
           mv result result-after
+          cmp candidate/flake.lock flake.lock
 
       - name: Diffing...
         run: |
@@ -271,6 +280,7 @@ jobs:
           if-no-files-found: ignore
 
   check_nixos:
+    needs: resolve
     if: ${{ !inputs.build_nixos }}
     strategy:
       matrix:
@@ -299,24 +309,22 @@ jobs:
           set -xe
           HOST="${{ matrix.pair.host }}" ./x nixos check
 
-      - name: Update flakes
-        run: |
-          set -xe
-          # The lock guard diffs the pre- and post-update locks; stash the pre-update copy first.
-          cp flake.lock flake-lock.pre
-          nix flake update ${{ inputs.bump_inputs }}
+      - name: Download guarded lock
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: guarded-lock
+          path: candidate
 
-      - name: Guard lock changes
-        run: |
-          set -xe
-          python3 .github/scripts/flake-lock-guard.py ${{ inputs.bump_inputs }} flake-lock.pre flake.lock
+      - run: cp candidate/flake.lock flake.lock
 
       - name: Checking NixOS new
         run: |
           set -xe
           HOST="${{ matrix.pair.host }}" ./x nixos check
+          cmp candidate/flake.lock flake.lock
 
   build_darwin:
+    needs: resolve
     if: inputs.build_darwin
     runs-on: macos-latest
     strategy:
@@ -341,23 +349,20 @@ jobs:
           HOST="${{ matrix.host }}" ./x darwin build
           mv result darwin-result-before
 
-      - name: Update flakes
-        run: |
-          set -xe
-          # The lock guard diffs the pre- and post-update locks; stash the pre-update copy first.
-          cp flake.lock flake-lock.pre
-          nix flake update ${{ inputs.bump_inputs }}
+      - name: Download guarded lock
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: guarded-lock
+          path: candidate
 
-      - name: Guard lock changes
-        run: |
-          set -xe
-          python3 .github/scripts/flake-lock-guard.py ${{ inputs.bump_inputs }} flake-lock.pre flake.lock
+      - run: cp candidate/flake.lock flake.lock
 
       - name: Building new...
         run: |
           set -xe
           HOST="${{ matrix.host }}" ./x darwin build
           mv result darwin-result-after
+          cmp candidate/flake.lock flake.lock
 
       - name: Diffing...
         run: |
@@ -387,6 +392,7 @@ jobs:
           if-no-files-found: ignore # no files means no diff
 
   check_darwin:
+    needs: resolve
     if: ${{ !inputs.build_darwin }}
     runs-on: macos-latest
     strategy:
@@ -409,28 +415,25 @@ jobs:
           set -xe
           HOST="${{ matrix.host }}" ./x darwin check
 
-      - name: Update flakes
-        run: |
-          set -xe
-          # The lock guard diffs the pre- and post-update locks; stash the pre-update copy first.
-          cp flake.lock flake-lock.pre
-          nix flake update ${{ inputs.bump_inputs }}
+      - name: Download guarded lock
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: guarded-lock
+          path: candidate
 
-      - name: Guard lock changes
-        run: |
-          set -xe
-          python3 .github/scripts/flake-lock-guard.py ${{ inputs.bump_inputs }} flake-lock.pre flake.lock
+      - run: cp candidate/flake.lock flake.lock
 
       - name: Checking new...
         run: |
           set -xe
           HOST="${{ matrix.host }}" ./x darwin check
+          cmp candidate/flake.lock flake.lock
 
   create_pr:
     runs-on: ubuntu-latest
-    # Skipped surface jobs do not block this job; a failed one does, so a failed lane
-    # publishes nothing and attribution stays with the failed run.
-    needs: [build_home, check_home, build_nixos, check_nixos, build_darwin, check_darwin]
+    needs: [resolve, build_home, check_home, build_nixos, check_nixos, build_darwin, check_darwin]
+    # One job in each build/check pair is intentionally skipped.
+    if: ${{ !cancelled() && !failure() && needs.resolve.result == 'success' }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -443,70 +446,56 @@ jobs:
           path: diffs
 
       - name: Create PR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LANE: ${{ inputs.name }}
         run: |
-          set -xe
-          BRANCH_NAME="update-flake-${{ inputs.name }}"
+          set -euo pipefail
+          branch="update-flake-$LANE"
 
-          # The guard compares the pre-update lock (this checkout's base) against the lock the
-          # surface jobs produced; stash the pre-update copy before the artifacts overwrite it.
-          cp flake.lock flake-lock.pre
-
-          # Close existing PR
-          gh pr close $BRANCH_NAME --delete-branch || true
-
-          mkdir -p diffs # ensure we don't fail if no diffs
-          ls -la diffs/
-
-          find diffs -type f -name "*-diff" -exec cat {} \; > all-diffs
-          if [ -z "$(cat all-diffs)" ]; then
-            echo "No diffs found, exiting"
-            exit 0
-          fi
-
-          find diffs -type f -name "flake.lock" -exec cp {} flake.lock \;
-          # Caddy hash refreshes (nixos/<host>/caddy.nix) travel back the same way as the lock.
-          for file in $(find diffs -type f -name "caddy.nix"); do host="$(basename "$(dirname "$file")" | sed 's/-caddy$//')"; cp "$file" "nixos/$host/caddy.nix"; done
-
-          # The lock that travels back must move only nodes inside this run's bump list.
-          python3 .github/scripts/flake-lock-guard.py ${{ inputs.bump_inputs }} flake-lock.pre flake.lock > lock-changes
-          cat lock-changes
+          # Never overwrite a newer lock or Caddy pin with the result of an older run.
+          git fetch origin master
+          git diff --exit-code HEAD origin/master -- flake.lock flake.nix 'nixos/*/caddy.nix'
+          git checkout --no-track -b "$branch" origin/master
+          cp diffs/guarded-lock/flake.lock flake.lock
+          for file in diffs/*-caddy/caddy.nix; do
+            [[ -f "$file" ]] || continue
+            host="$(basename -- "$(dirname "$file")" -caddy)"
+            cp "$file" "nixos/$host/caddy.nix"
+          done
 
           git add flake.lock 'nixos/*/caddy.nix'
-          if [ -z "$(git diff --cached --exit-code)" ]; then
-            echo "No lock or caddy hash changes found, exiting"
+          if git diff --cached --quiet; then
+            echo "No lock or Caddy hash changes found, exiting"
             exit 0
           fi
+
+          find diffs -type f -name '*-diff' -exec cat {} + > all-diffs
+          git diff --cached -- 'nixos/*/caddy.nix' > caddy-diff
+          {
+            if [[ -s all-diffs ]]; then
+              echo 'Diffs:'
+              echo '```'
+              cat all-diffs
+              echo '```'
+              echo
+            fi
+            echo 'Flake lock changes:'
+            echo '```'
+            cat diffs/guarded-lock/lock-changes
+            echo '```'
+            if [[ -s caddy-diff ]]; then
+              echo
+              echo 'Caddy plugin hash updates:'
+              echo '```diff'
+              cat caddy-diff
+              echo '```'
+            fi
+          } > body
 
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-
-          git fetch
-          git checkout origin/master
-          git branch -D $BRANCH_NAME || true
-          git checkout -b $BRANCH_NAME
-          git add flake.lock
-          git commit -m "chore(deps): update flake lock (${{ inputs.name }})"
-          git push --force-with-lease origin $BRANCH_NAME
-
-          echo "Diffs:" > body
-          echo "\`\`\`" >> body
-          cat all-diffs >> body
-          echo "\`\`\`" >> body
-          echo "" >> body
-          echo "Flake lock changes:" >> body
-          echo "\`\`\`" >> body
-          cat lock-changes >> body
-          echo "\`\`\`" >> body
-          CADDY_DIFF="$(git diff --cached -- 'nixos/*/caddy.nix')"
-          if [ -n "$CADDY_DIFF" ]; then
-            echo "" >> body
-            echo "Caddy plugin hash updates:" >> body
-            echo "\`\`\`diff" >> body
-            echo "$CADDY_DIFF" >> body
-            echo "\`\`\`" >> body
-          fi
-          cat body
-
-          gh pr create --title "Flake update (${{ inputs.name }})" --body-file body --base master --head "$BRANCH_NAME" --reviewer appaquet
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          git commit -m "chore(deps): update flake lock ($LANE)"
+          gh pr close "$branch" || true
+          git push --force-with-lease origin "$branch"
+          gh pr create --title "Flake update ($LANE)" --body-file body --base master --head "$branch" --reviewer appaquet
