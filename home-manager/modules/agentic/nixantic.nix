@@ -17,7 +17,7 @@
         pi = {
           rules.output = "merge-main";
           agents = "tintinweb";
-          tasks = "tintinweb";
+          tasks = "none";
           questions = "rpiv-ask-user-question";
         };
       };
