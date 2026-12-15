@@ -28,6 +28,10 @@
 
   programs.home-manager.enable = true;
 
+  # Home surfaces ride unstable nixpkgs while home-manager is on its release
+  # branch, so the version mismatch is intended; suppress the warning.
+  home.enableNixpkgsReleaseCheck = false;
+
   # SSH agent socket persistence for tmux sessions
   dotfiles.ssh-agent.enable = true;
 
