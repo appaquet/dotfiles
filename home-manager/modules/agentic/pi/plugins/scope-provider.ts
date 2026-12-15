@@ -1051,32 +1051,33 @@ function restoreScope(
 }
 
 /**
- * Verify that provider re-registration refreshed the selected scoped/main
- * entry, then apply the preset's configured thinking level. Concrete models
+ * Verify that provider re-registration refreshed the session's scoped alias
+ * entry, then apply that alias's configured thinking level. Concrete models
  * are intentionally not changed.
  */
-function refreshMainIfScopedMain(
+function refreshScopedSessionModel(
   pi: any,
   ctx: any,
   label: string,
   report = true,
 ): boolean {
   const cur = ctx.model;
-  if (!cur || cur.provider !== "scoped" || cur.id !== "main") {
+  if (!cur || cur.provider !== "scoped") {
     debug(
-      `${label}: session model ${cur ? cur.provider + "/" + cur.id : "none"} is not scoped/main, left untouched`,
+      `${label}: session model ${cur ? cur.provider + "/" + cur.id : "none"} is not scoped, left untouched`,
     );
     return true;
   }
 
-  const entry = state.entries.main;
-  const target = state.targets.main;
+  const alias = cur.id as string;
+  const entry = state.entries[alias];
+  const target = state.targets[alias];
   // registerProvider refreshes the session's current model by its stable
   // provider/id identity; changing it to the concrete target would disable
   // future preset refreshes.
-  const refreshed = ctx.modelRegistry.find("scoped", "main");
+  const refreshed = ctx.modelRegistry.find("scoped", alias);
   if (!refreshed) {
-    const msg = `scope: ERROR — session is on scoped/main but the refreshed scoped/main entry is unavailable (target ${target ? `${target.provider}/${target.id}` : "<unset>"}); scoped/main requests will fail. Check the scopeProvider settings.`;
+    const msg = `scope: ERROR — session is on scoped/${alias} but the refreshed scoped/${alias} entry is unavailable (target ${target ? `${target.provider}/${target.id}` : "<unset>"}); scoped/${alias} requests will fail. Check the scopeProvider settings.`;
     debug(`${label}: ${msg}`);
     if (report) publishScopeNote(pi, msg, true);
     return false;
@@ -1084,7 +1085,7 @@ function refreshMainIfScopedMain(
 
   if (entry?.thinking) pi.setThinkingLevel(entry.thinking);
   debug(
-    `${label}: refreshed scoped/main -> ${target ? `${target.provider}/${target.id}` : "<unset>"} thinking=${entry?.thinking ?? "unchanged"}`,
+    `${label}: refreshed scoped/${alias} -> ${target ? `${target.provider}/${target.id}` : "<unset>"} thinking=${entry?.thinking ?? "unchanged"}`,
   );
   return true;
 }
@@ -1289,7 +1290,7 @@ export default function scopeProvider(pi: any): void {
 
     commitScopeRegistration(pi, state, registration);
     if (topLevel) publishScopeWarnings(pi, registration);
-    if (!refreshMainIfScopedMain(pi, ctx, "session_start")) return;
+    if (!refreshScopedSessionModel(pi, ctx, "session_start")) return;
     if (isTopLevelSession(ctx)) armScopePromptReinject();
     if (state.preset === NONE_SCOPE) {
       const follow = scopeProcess.followModel;
@@ -1461,9 +1462,9 @@ export default function scopeProvider(pi: any): void {
     }
 
     commitScopeRegistration(pi, next, registration);
-    if (!refreshMainIfScopedMain(pi, ctx, label, false)) {
+    if (!refreshScopedSessionModel(pi, ctx, label, false)) {
       throw new Error(
-        `scope: ERROR — preset "${name}" could not refresh the selected scoped/main entry; scoped/main requests will fail. Check the scopeProvider settings and models.`,
+        `scope: ERROR — preset "${name}" could not refresh the selected scoped alias entry; scoped requests will fail. Check the scopeProvider settings and models.`,
       );
     }
     publishScopeWarnings(pi, registration);

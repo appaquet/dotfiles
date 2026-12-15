@@ -751,6 +751,26 @@ const markerPresets: ScopeConfig = {
   },
 };
 
+// Mirrors production presets where role aliases declare thinking levels that
+// differ from the main session's level.
+const aliasPresets: ScopeConfig = {
+  codex: {
+    main: { model: "old/old-main", thinking: "high" },
+    remap: {
+      "scoped/principal": { model: "old/old-main", thinking: "medium" },
+      "scoped/summary": { model: "old/old-main", thinking: "low" },
+    },
+  },
+  local: {
+    main: { model: "next/next-main", thinking: "medium" },
+    remap: {
+      "scoped/principal": { model: "next/next-main", thinking: "xhigh" },
+      "scoped/junior": { model: "next/next-junior" },
+      "scoped/summary": { model: "next/next-main", thinking: "low" },
+    },
+  },
+};
+
 function markerModels(): Model[] {
   return [
     target("old", "old-main", "Cloud main model"),
@@ -1344,6 +1364,99 @@ test("resolves scoped/main when the concrete target uses a non-openai-completion
   expect(harness.registry.find("scoped", "main")?.name).toBe(
     "Local main model [S]",
   );
+});
+
+test("a sub-agent session on a scoped role alias applies the alias thinking, not the inherited parent level", async () => {
+  const harness = await createHarness(aliasPresets, {
+    apiKeys: { old: "old-key", next: "next-key" },
+    models: [
+      target("old", "old-main", "Cloud main model"),
+      target("next", "next-main", "Local main model"),
+      target("next", "next-junior", "Local junior model"),
+    ],
+    sessionEntries: [
+      { type: "custom", customType: "scope-provider-state", data: { preset: "local" } },
+    ],
+    deferSessionStart: true,
+  });
+  harness.ctx.model = { provider: "scoped", id: "principal" };
+  harness.ctx.thinkingLevel = "medium";
+
+  await harness.startSession();
+
+  expect(harness.ctx.model).toEqual({ provider: "scoped", id: "principal" });
+  expect(harness.ctx.thinkingLevel).toBe("xhigh");
+});
+
+test("a scoped role alias applies its own preset thinking on start and preset switch", async () => {
+  const harness = await createHarness(aliasPresets, {
+    apiKeys: { old: "old-key", next: "next-key" },
+    models: [
+      target("old", "old-main", "Cloud main model"),
+      target("next", "next-main", "Local main model"),
+      target("next", "next-junior", "Local junior model"),
+    ],
+    deferSessionStart: true,
+  });
+  harness.ctx.model = { provider: "scoped", id: "principal" };
+  harness.ctx.thinkingLevel = "high";
+
+  await harness.startSession();
+  expect(harness.ctx.thinkingLevel).toBe("medium");
+
+  await harness.command("local", harness.ctx);
+  expect(harness.ctx.thinkingLevel).toBe("xhigh");
+});
+
+test("concrete models, none scope, and aliases without configured thinking keep their thinking level", async () => {
+  const models = [
+    target("old", "old-main", "Cloud main model"),
+    target("next", "next-main", "Local main model"),
+    target("next", "next-junior", "Local junior model"),
+  ];
+
+  const concrete = await createHarness(aliasPresets, {
+    apiKeys: { old: "old-key", next: "next-key" },
+    models,
+    sessionEntries: [
+      { type: "custom", customType: "scope-provider-state", data: { preset: "local" } },
+    ],
+    deferSessionStart: true,
+  });
+  concrete.ctx.model = { provider: "next", id: "next-main" };
+  concrete.ctx.thinkingLevel = "low";
+
+  await concrete.startSession();
+  expect(concrete.ctx.model).toEqual({ provider: "next", id: "next-main" });
+  expect(concrete.ctx.thinkingLevel).toBe("low");
+
+  const noThinking = await createHarness(aliasPresets, {
+    apiKeys: { old: "old-key", next: "next-key" },
+    models,
+    sessionEntries: [
+      { type: "custom", customType: "scope-provider-state", data: { preset: "local" } },
+    ],
+    deferSessionStart: true,
+  });
+  noThinking.ctx.model = { provider: "scoped", id: "junior" };
+  noThinking.ctx.thinkingLevel = "low";
+
+  await noThinking.startSession();
+  expect(noThinking.ctx.thinkingLevel).toBe("low");
+
+  const none = await createHarness(aliasPresets, {
+    apiKeys: { old: "old-key", next: "next-key" },
+    models,
+    sessionEntries: [
+      { type: "custom", customType: "scope-provider-state", data: { preset: "none" } },
+    ],
+    deferSessionStart: true,
+  });
+  none.ctx.model = { provider: "scoped", id: "junior" };
+  none.ctx.thinkingLevel = "medium";
+
+  await none.startSession();
+  expect(none.ctx.thinkingLevel).toBe("medium");
 });
 
 test("resolved aliases mark only scoped/main across preset refreshes", async () => {
