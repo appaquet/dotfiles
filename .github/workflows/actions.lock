@@ -3,8 +3,8 @@
 # Docs: https://gh.io/actions-lockfile
 version: 'v0.0.3'
 workflows:
-    '.github/workflows/flake-bump-daily.yaml': []
-    '.github/workflows/flake-bump-nixos.yaml': []
+    '.github/workflows/flake-bump-stable.yaml': []
+    '.github/workflows/flake-bump-unstable.yaml': []
     '.github/workflows/flake-bump.yaml':
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'

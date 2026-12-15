@@ -1,5 +1,5 @@
-# Daily flake bump lane: the fast-moving inputs (nixpkgs, llm-agents)
-name: "Flake daily bumper"
+# Unstable flake bump lane: the fast-moving inputs (nixpkgs, llm-agents)
+name: "Flake unstable bumper"
 
 on:
   schedule:
@@ -8,19 +8,19 @@ on:
   workflow_dispatch: # allow manual triggering
     inputs:
       bump_inputs:
-        description: "Space-separated flake inputs to bump this run (defaults to the daily lane list)"
+        description: "Space-separated flake inputs to bump this run (defaults to the unstable lane list)"
         required: false
         type: string
 
 concurrency:
-  group: flake-bump-daily
+  group: flake-bump-unstable
   cancel-in-progress: false
 
 jobs:
   bump:
     uses: $/.github/workflows/flake-bump.yaml
     with:
-      name: daily
+      name: unstable
       # Schedule runs have no dispatch inputs, so the || falls back to the lane default.
       bump_inputs: ${{ inputs.bump_inputs || 'nixpkgs llm-agents' }}
       build_home: true

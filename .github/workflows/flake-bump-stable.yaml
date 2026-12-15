@@ -1,5 +1,5 @@
-# Every-3-days flake bump lane: the nixos ecosystem and remaining root inputs
-name: "Flake nixos bumper"
+# Every-3-days flake bump lane: the remaining root inputs
+name: "Flake stable bumper"
 
 on:
   schedule:
@@ -8,19 +8,19 @@ on:
   workflow_dispatch: # allow manual triggering
     inputs:
       bump_inputs:
-        description: "Space-separated flake inputs to bump this run (defaults to the nixos lane list)"
+        description: "Space-separated flake inputs to bump this run (defaults to the stable lane list)"
         required: false
         type: string
 
 concurrency:
-  group: flake-bump-nixos
+  group: flake-bump-stable
   cancel-in-progress: false
 
 jobs:
   bump:
     uses: $/.github/workflows/flake-bump.yaml
     with:
-      name: nixos
+      name: stable
       # Schedule runs have no dispatch inputs, so the || falls back to the lane default.
       bump_inputs: ${{ inputs.bump_inputs || 'darwin disko dotblip flake-parts home-manager import-tree nix-index-database nixantic nixos nixos-raspberrypi nixvirt secrets' }}
       build_home: true

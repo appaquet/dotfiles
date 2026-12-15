@@ -31,7 +31,7 @@ the `gh actions-lock` extension; never edit it by hand:
 `.github/actionlint.yaml` silences its complaint about the `$/` form of `uses:`; delete it once a release accepts `$/`
 (rhysd/actionlint#711).
 
-Flake inputs are not action pins: the flake-bump workflows own `flake.lock` — `flake-bump-daily.yaml`
-("Flake daily bumper", daily) bumps `nixpkgs` + `llm-agents`, and `flake-bump-nixos.yaml`
-("Flake nixos bumper", every 3 days) bumps the remaining root inputs; both drive the shared
+Flake inputs are not action pins: the flake-bump workflows own `flake.lock` — `flake-bump-unstable.yaml`
+("Flake unstable bumper", unstable) bumps `nixpkgs` + `llm-agents`, and `flake-bump-stable.yaml`
+("Flake stable bumper", every 3 days) bumps the remaining root inputs; both drive the shared
 `flake-bump.yaml` pipeline.
