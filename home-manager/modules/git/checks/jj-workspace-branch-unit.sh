@@ -22,7 +22,7 @@ new_repo() {
       printf 'content\n' > file.txt
       jj commit -m init >/dev/null || exit 1
     fi
-    jj workspace add --name ws-a "$repo/ws-a" >/dev/null || exit 1
+    jj workspace add --name ws-a -r @- "$repo/ws-a" >/dev/null || exit 1
   ) >&2 || return 1
   printf '%s\n' "$repo"
 }

@@ -240,7 +240,7 @@ printf 'plan\n' >"$out/docs/plan.md"
 
 # add_project_workspace <name> -> commit id of a project link committed in a new workspace
 add_project_workspace() {
-  jj -R "$root" workspace add --name "$1" "$root/$1" >/dev/null 2>&1 || return 1
+  jj -R "$root" workspace add --name "$1" -r @- "$root/$1" >/dev/null 2>&1 || return 1
   ln -s "$out/docs" "$root/$1/proj"
   jj -R "$root/$1" commit -m "private: proj - $1" >/dev/null 2>&1 || return 1
   rev_of @- commit_id -R "$root/$1"

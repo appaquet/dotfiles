@@ -174,6 +174,9 @@ assert_true "add: the created workspace is listed afterwards" "$rc"
 
 assert_eq "add: the created workspace lands under .workspaces" \
   "$(realpath "$repo/.workspaces/fresh")" "$( cd "$repo" && jj-workspace-path fresh )"
+assert_eq "add: the new workspace starts at the current working copy's parents" \
+  "$(rev_of '@-' commit_id -R "$repo")" \
+  "$(rev_of 'parents(@)' commit_id -R "$repo/.workspaces/fresh")"
 
 # --- Case: argument guards ----------------------------------------------------------
 ( cd "$repo" && jj-workspace-name surprise ) >/dev/null 2>&1; rc=$?
