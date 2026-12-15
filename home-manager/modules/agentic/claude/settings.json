@@ -139,7 +139,8 @@
     "command": "{ [ -f \"$HOME/.config/herdr-app/mods/status-bar/tap.sh\" ] && sh \"$HOME/.config/herdr-app/mods/status-bar/tap.sh\" --tee || cat; } | {\n\"$CLAUDE_CONFIG_DIR/statusline.sh\"\n}"
   },
   "enabledPlugins": {
-    "plugin-dev@claude-plugins-official": true
+    "plugin-dev@claude-plugins-official": true,
+    "cc-plugin-plan@builtin": false
   },
   "sandbox": {
     "enabled": false,
