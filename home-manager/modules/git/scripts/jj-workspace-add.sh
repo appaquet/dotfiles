@@ -11,4 +11,4 @@ fi
 
 workspace_dir=$(jj_workspace_dir "$name")
 mkdir -p "$(dirname "$workspace_dir")"
-jj workspace add --colocate --name "$name" "$workspace_dir"
+jj workspace add --colocate --name "$name" -r @- "$workspace_dir"

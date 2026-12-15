@@ -1,0 +1,500 @@
+# Reusable flake bump pipeline, shared by the lane callers.
+#
+# `name` attributes the run (branch, PR title, commit message); `bump_inputs` is the
+# space-separated list of flake inputs this run bumps; each `build_*` bool picks full build
+# (true) vs eval-only canary (false) for its surface. Every surface runs in every run, so a
+# run can never silently skip one.
+name: "Flake bump"
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: "Attribution string for the branch, PR title and commit message"
+        required: true
+        type: string
+      bump_inputs:
+        description: "Space-separated flake input names this run bumps"
+        required: true
+        type: string
+      build_home:
+        description: "true = build home surfaces; false = eval-only home canaries"
+        required: true
+        type: boolean
+      build_nixos:
+        description: "true = build nixos surfaces (plus caddy refresh); false = eval-only nixos canaries"
+        required: true
+        type: boolean
+      build_darwin:
+        description: "true = build darwin surfaces; false = eval-only darwin canaries"
+        required: true
+        type: boolean
+    secrets:
+      GH_PAT:
+        description: "Owner token for checkout/pushes and private flake inputs; PRs still open with GITHUB_TOKEN"
+        required: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          token: ${{ secrets.GH_PAT }}
+
+      - uses: $/.github/actions/nix-setup
+        with:
+          github-token: ${{ secrets.GH_PAT }}
+
+      - name: Resolve and guard the candidate lock
+        env:
+          BUMP_INPUTS: ${{ inputs.bump_inputs }}
+        run: |
+          python3 .github/scripts/flake-lock-guard.py --update "$BUMP_INPUTS" > lock-changes
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: guarded-lock
+          path: |
+            flake.lock
+            lock-changes
+          if-no-files-found: error
+
+  build_home:
+    needs: resolve
+    if: inputs.build_home
+    strategy:
+      matrix:
+        pair:
+          - host: "deskapp"
+            os: ubuntu-latest
+          - host: "servapp"
+            os: ubuntu-latest
+          - host: "piapp"
+            os: ubuntu-24.04-arm
+          - host: "mbpapp"
+            os: macos-latest
+    runs-on: ${{ matrix.pair.os }}
+    timeout-minutes: 120 # because sometimes it gets stuck
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GH_PAT }}
+
+      - uses: $/.github/actions/nix-setup
+        with:
+          github-token: ${{ secrets.GH_PAT }}
+          cache: true
+          extra-features: fetch-closure
+          packages: nixpkgs#nvd
+
+      - name: Building Home Manager baseline
+        run: |
+          set -xe -o pipefail
+          HOST="${{ matrix.pair.host }}" ./x home build --cores 0 --max-jobs 1 --print-build-logs --verbose 2>&1 | tee build.log
+          mv result result-before
+
+      - name: Download guarded lock
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: guarded-lock
+          path: candidate
+
+      - run: cp candidate/flake.lock flake.lock
+
+      - name: Building Home Manager new
+        run: |
+          set -xe -o pipefail
+          HOST="${{ matrix.pair.host }}" ./x home build --cores 0 --max-jobs 1 --print-build-logs --verbose 2>&1 | tee build-new.log
+          mv result result-after
+          cmp candidate/flake.lock flake.lock
+
+      - name: Diffing...
+        run: |
+          set -xe
+          nvd diff result-before result-after | tee diff
+
+          # Only include if significant changes. Ex base output:
+          #   <<< result-before
+          #   >>> result-after
+          #   Version changes:
+          #   Closure size: 716 -> 716 (10 paths added, 10 paths removed, delta +0, disk usage +287.0KiB).
+          NB_CHANGES=$(grep -vcE "(Version changes|No version|Closure size|<<<|>>>)" diff || true)
+          if [ $NB_CHANGES -gt 0 ]; then
+            echo "Changes for ${{ matrix.pair.host }} home:" > diff-out
+            cat diff >> diff-out
+            echo -n " " >> diff-out
+            echo -n "------------------" >> diff-out
+            cat diff-out > "${{ matrix.pair.host }}-home-diff"
+          fi
+
+      - name: Add diff as artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: "${{ matrix.pair.host }}-home-diff"
+          path: "${{ matrix.pair.host }}-home-diff"
+          if-no-files-found: ignore # no files means no diff
+
+  check_home:
+    needs: resolve
+    if: ${{ !inputs.build_home }}
+    strategy:
+      matrix:
+        pair:
+          - host: "deskapp"
+            os: ubuntu-latest
+          - host: "servapp"
+            os: ubuntu-latest
+          - host: "piapp"
+            os: ubuntu-24.04-arm
+          - host: "mbpapp"
+            os: macos-latest
+    runs-on: ${{ matrix.pair.os }}
+    timeout-minutes: 30 # eval only; builds get the long timeout
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GH_PAT }}
+
+      - uses: $/.github/actions/nix-setup
+        with:
+          github-token: ${{ secrets.GH_PAT }}
+          cache: false # eval never reaches hestia's post-build hook
+
+      - name: Checking Home Manager baseline
+        run: |
+          set -xe
+          HOST="${{ matrix.pair.host }}" ./x home check
+
+      - name: Download guarded lock
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: guarded-lock
+          path: candidate
+
+      - run: cp candidate/flake.lock flake.lock
+
+      - name: Checking Home Manager new
+        run: |
+          set -xe
+          HOST="${{ matrix.pair.host }}" ./x home check
+          cmp candidate/flake.lock flake.lock
+
+  build_nixos:
+    needs: resolve
+    if: inputs.build_nixos
+    strategy:
+      matrix:
+        pair:
+          - host: "deskapp"
+            os: ubuntu-latest
+          - host: "servapp"
+            os: ubuntu-latest
+          - host: "piapp"
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.pair.os }}
+    timeout-minutes: 120 # because sometimes it gets stuck
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GH_PAT }}
+
+      - uses: $/.github/actions/nix-setup
+        with:
+          github-token: ${{ secrets.GH_PAT }}
+          cache: true
+          packages: nixpkgs#nixos-rebuild nixpkgs#nvd nixpkgs#just
+
+      - name: Building NixOS baseline
+        run: |
+          set -xe
+          HOST="${{ matrix.pair.host }}" ./x nixos build --cores 0 --max-jobs 1 # limiting concurrency to prevent freezes
+          nix-collect-garbage # free up intermediary, since we're low on disk on gha
+          mv result result-before
+
+      - name: Download guarded lock
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: guarded-lock
+          path: candidate
+
+      - run: cp candidate/flake.lock flake.lock
+
+      - name: Refresh caddy hash
+        run: |
+          set -xe
+          # A flake update may move the caddy/Go toolchain, invalidating the per-host plugin hash
+          # pinned in nixos/<host>/caddy.nix; the recipe recomputes it and rebuilds to verify.
+          if [[ -f "nixos/${{ matrix.pair.host }}/caddy.nix" ]]; then
+            HOST="${{ matrix.pair.host }}" just caddy-hash
+          fi
+
+      - name: Building NixOS new
+        run: |
+          set -xe
+          HOST="${{ matrix.pair.host }}" ./x nixos build --cores 0 --max-jobs 1 # limiting concurrency to prevent freezes
+          mv result result-after
+          cmp candidate/flake.lock flake.lock
+
+      - name: Diffing...
+        run: |
+          set -xe
+          nvd diff result-before result-after | tee diff
+
+          # Only include if significant changes. Ex base output:
+          #   <<< result-before
+          #   >>> result-after
+          #   Version changes:
+          #   [U.]  #1  nixos-system-deskapp  24.05.20240928.fbca5e7 -> 24.05.20240930.1719f27
+          #   Closure size: 1637 -> 1637 (29 paths added, 29 paths removed, delta +0, disk usage +7.5KiB).
+          NB_CHANGES=$(grep -vcE "(Version changes|No version|nixos-system|Closure size|<<<|>>>)" diff || true)
+          if [ $NB_CHANGES -gt 0 ]; then
+            echo "Changes for ${{ matrix.pair.host }} nixos:" > diff-out
+            cat diff >> diff-out
+            echo -n " " >> diff-out
+            echo -n "------------------" >> diff-out
+            cat diff-out > "${{ matrix.pair.host }}-nixos-diff"
+          fi
+
+      - name: Add as artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: "${{ matrix.pair.host }}-nixos-diff"
+          path: "${{ matrix.pair.host }}-nixos-diff"
+          if-no-files-found: ignore # no files means no diff
+
+      - name: Add caddy hash file
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: "${{ matrix.pair.host }}-caddy"
+          path: "nixos/${{ matrix.pair.host }}/caddy.nix"
+          if-no-files-found: ignore
+
+  check_nixos:
+    needs: resolve
+    if: ${{ !inputs.build_nixos }}
+    strategy:
+      matrix:
+        pair:
+          - host: "deskapp"
+            os: ubuntu-latest
+          - host: "servapp"
+            os: ubuntu-latest
+          - host: "piapp"
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.pair.os }}
+    timeout-minutes: 30 # eval only; builds get the long timeout
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GH_PAT }}
+
+      - uses: $/.github/actions/nix-setup
+        with:
+          github-token: ${{ secrets.GH_PAT }}
+          cache: false # eval never reaches hestia's post-build hook
+
+      - name: Checking NixOS baseline
+        run: |
+          set -xe
+          HOST="${{ matrix.pair.host }}" ./x nixos check
+
+      - name: Download guarded lock
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: guarded-lock
+          path: candidate
+
+      - run: cp candidate/flake.lock flake.lock
+
+      - name: Checking NixOS new
+        run: |
+          set -xe
+          HOST="${{ matrix.pair.host }}" ./x nixos check
+          cmp candidate/flake.lock flake.lock
+
+  build_darwin:
+    needs: resolve
+    if: inputs.build_darwin
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        host: ["mbpapp"]
+    timeout-minutes: 120 # because sometimes it gets stuck
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GH_PAT }}
+
+      - uses: $/.github/actions/nix-setup
+        with:
+          github-token: ${{ secrets.GH_PAT }}
+          cache: true
+          packages: nixpkgs#nvd
+
+      - name: Building baseline...
+        run: |
+          set -xe
+          HOST="${{ matrix.host }}" ./x darwin build
+          mv result darwin-result-before
+
+      - name: Download guarded lock
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: guarded-lock
+          path: candidate
+
+      - run: cp candidate/flake.lock flake.lock
+
+      - name: Building new...
+        run: |
+          set -xe
+          HOST="${{ matrix.host }}" ./x darwin build
+          mv result darwin-result-after
+          cmp candidate/flake.lock flake.lock
+
+      - name: Diffing...
+        run: |
+          set -xe
+          nvd diff ./darwin-result-before ./darwin-result-after | tee diff
+
+          # Only include if significant changes. Ex base output:
+          #   <<< result-before
+          #   >>> result-after
+          #   Version changes:
+          #   [C.]  #1  darwin-system  24.05pre-git+darwin4.4b43b68, 24.05pre-git+darwin5 -> 24.05pre-git+darwin4.f61d5f2, 24.05pre-git+darwin5
+          #   Closure size: 169 -> 169 (10 paths added, 10 paths removed, delta +0, disk usage +3.7KiB).
+          NB_CHANGES=$(grep -vcE "(Version changes|No version|darwin-system|Closure size|<<<|>>>)" diff || true)
+          if [ $NB_CHANGES -gt 0 ]; then
+            echo "Changes for ${{ matrix.host }} darwin:" > diff-out
+            cat diff >> diff-out
+            echo -n " " >> diff-out
+            echo -n "------------------" >> diff-out
+            cat diff-out > "${{ matrix.host }}-darwin-diff"
+          fi
+
+      - name: Add as artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: "${{ matrix.host }}-darwin-diff"
+          path: "${{ matrix.host }}-darwin-diff"
+          if-no-files-found: ignore # no files means no diff
+
+  check_darwin:
+    needs: resolve
+    if: ${{ !inputs.build_darwin }}
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        host: ["mbpapp"]
+    timeout-minutes: 30 # eval only; builds get the long timeout
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GH_PAT }}
+
+      - uses: $/.github/actions/nix-setup
+        with:
+          github-token: ${{ secrets.GH_PAT }}
+          cache: false # eval never reaches hestia's post-build hook
+
+      - name: Checking baseline...
+        run: |
+          set -xe
+          HOST="${{ matrix.host }}" ./x darwin check
+
+      - name: Download guarded lock
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: guarded-lock
+          path: candidate
+
+      - run: cp candidate/flake.lock flake.lock
+
+      - name: Checking new...
+        run: |
+          set -xe
+          HOST="${{ matrix.host }}" ./x darwin check
+          cmp candidate/flake.lock flake.lock
+
+  create_pr:
+    runs-on: ubuntu-latest
+    needs: [resolve, build_home, check_home, build_nixos, check_nixos, build_darwin, check_darwin]
+    # One job in each build/check pair is intentionally skipped.
+    if: ${{ !cancelled() && !failure() && needs.resolve.result == 'success' }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GH_PAT }}
+
+      - name: Fetch all artifacts
+        uses: actions/download-artifact@v8.0.2
+        with:
+          path: diffs
+
+      - name: Create PR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LANE: ${{ inputs.name }}
+        run: |
+          set -euo pipefail
+          branch="update-flake-$LANE"
+
+          # Never overwrite a newer lock or Caddy pin with the result of an older run.
+          git fetch origin master
+          git diff --exit-code HEAD origin/master -- flake.lock flake.nix 'nixos/*/caddy.nix'
+          git checkout --no-track -b "$branch" origin/master
+          cp diffs/guarded-lock/flake.lock flake.lock
+          for file in diffs/*-caddy/caddy.nix; do
+            [[ -f "$file" ]] || continue
+            host="$(basename -- "$(dirname "$file")" -caddy)"
+            cp "$file" "nixos/$host/caddy.nix"
+          done
+
+          git add flake.lock 'nixos/*/caddy.nix'
+          if git diff --cached --quiet; then
+            echo "No lock or Caddy hash changes found, exiting"
+            exit 0
+          fi
+
+          find diffs -type f -name '*-diff' -exec cat {} + > all-diffs
+          git diff --cached -- 'nixos/*/caddy.nix' > caddy-diff
+          {
+            if [[ -s all-diffs ]]; then
+              echo 'Diffs:'
+              echo '```'
+              cat all-diffs
+              echo '```'
+              echo
+            fi
+            echo 'Flake lock changes:'
+            echo '```'
+            cat diffs/guarded-lock/lock-changes
+            echo '```'
+            if [[ -s caddy-diff ]]; then
+              echo
+              echo 'Caddy plugin hash updates:'
+              echo '```diff'
+              cat caddy-diff
+              echo '```'
+            fi
+          } > body
+
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git commit -m "chore(deps): update flake lock ($LANE)"
+          gh pr close "$branch" || true
+          git push --force-with-lease origin "$branch"
+          gh pr create --title "Flake update ($LANE)" --body-file body --base master --head "$branch" --reviewer appaquet

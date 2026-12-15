@@ -1,0 +1,30 @@
+# Every-3-days flake bump lane: the remaining root inputs
+name: "Flake stable bumper"
+
+on:
+  schedule:
+    - cron: "52 6 */3 * *" # every 3 days; staggered after the sibling bumpers (pi-bump 40 6, nix-bump 48 6)
+      timezone: "America/Toronto"
+  workflow_dispatch: # allow manual triggering
+    inputs:
+      bump_inputs:
+        description: "Space-separated flake inputs to bump this run (defaults to the stable lane list)"
+        required: false
+        type: string
+
+concurrency:
+  group: flake-bump-stable
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    uses: $/.github/workflows/flake-bump.yaml
+    with:
+      name: stable
+      # Schedule runs have no dispatch inputs, so the || falls back to the lane default.
+      bump_inputs: ${{ inputs.bump_inputs || 'darwin disko dotblip flake-parts home-manager import-tree nix-index-database nixantic nixos nixos-raspberrypi nixvirt secrets' }}
+      build_home: true
+      build_nixos: true
+      build_darwin: true
+    secrets:
+      GH_PAT: ${{ secrets.GH_PAT }}
