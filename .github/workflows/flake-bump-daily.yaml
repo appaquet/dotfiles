@@ -1,0 +1,30 @@
+# Daily flake bump lane: the fast-moving inputs (nixpkgs, llm-agents)
+name: "Flake daily bumper"
+
+on:
+  schedule:
+    - cron: "25 3 * * *" # 3:25AM EST, 25th minute to prevent GitHub's top-of-hour scheduling delay
+      timezone: "America/Toronto"
+  workflow_dispatch: # allow manual triggering
+    inputs:
+      bump_inputs:
+        description: "Space-separated flake inputs to bump this run (defaults to the daily lane list)"
+        required: false
+        type: string
+
+concurrency:
+  group: flake-bump-daily
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    uses: $/.github/workflows/flake-bump.yaml
+    with:
+      name: daily
+      # Schedule runs have no dispatch inputs, so the || falls back to the lane default.
+      bump_inputs: ${{ inputs.bump_inputs || 'nixpkgs llm-agents' }}
+      build_home: true
+      build_nixos: false
+      build_darwin: false
+    secrets:
+      GH_PAT: ${{ secrets.GH_PAT }}
