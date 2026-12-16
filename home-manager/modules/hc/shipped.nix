@@ -4,7 +4,7 @@
 # `herdr-shipped-names` check compares these names with the pinned source. Refresh with the
 # `herdr-update-check` skill.
 {
-  version = "0.1.20";
+  version = "0.1.21";
 
   mods = [
     "agents"
