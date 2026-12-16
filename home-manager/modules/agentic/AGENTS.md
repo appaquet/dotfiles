@@ -60,7 +60,7 @@ source `.nix` files and regenerate them with the validation commands.
 Code lives in `tools/show-me/` (relative to this folder): `server/` (Bun server), `web/` (reader app), `includes/` (`diagrams-auto` and `feedback-auto` scripts for artifacts), `build.nix` (bundle build), `fixtures/reader/` (parity fixture root). It is TypeScript bundled with `bun build`; the browser has no CDN dependency.
 
 * Develop: `just show-me-dev [root] [port]` from the dev shell serves `root` from the working tree, rebuilding the bundle on change. Check the reader against `fixtures/reader/` in a browser.
-* Dependencies: run `npm install --save-exact <pkg>`, `npm uninstall <pkg>` and `npm ci` in `tools/show-me/`, never `bun install`. `package-lock.json` feeds the nix build; there is no hash to update.
+* Dependencies: run `npm install --save-exact <pkg>`, `npm uninstall <pkg>` and `npm ci` in `tools/show-me/`, never `bun install`. `package-lock.json` feeds the nix build; there is no hash to update. After any dependency change, run `npm audit` and `npm outdated` and report every finding to AP; never just note one in a document. Keep `@types/bun` at the nixpkgs Bun version.
 * Checks: `just test agentic-show-me-kit agentic-show-me-serve` runs the type check and Bun tests. Locally, `tsc -p tsconfig.web.json` (also `tsconfig.web-test.json`, `tsconfig.server.json`) from `tools/show-me/` type checks one project.
 * Public asset URLs (`/_show-me/feedback.js`, `diagrams-auto.js`, `feedback-auto.js`, the CSS files) are used by artifacts and the show-me skill; keep them stable.
 

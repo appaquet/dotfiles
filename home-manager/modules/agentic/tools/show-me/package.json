@@ -10,9 +10,9 @@
     "@shikijs/engine-javascript": "4.6.1",
     "@shikijs/langs": "4.6.1",
     "@shikijs/themes": "4.6.1",
-    "dompurify": "3.4.17",
-    "marked": "18.1.2",
-    "mermaid": "12.3.0"
+    "dompurify": "3.5.1",
+    "marked": "18.4.1",
+    "mermaid": "12.4.1"
   },
   "devDependencies": {
     "@types/bun": "1.4.4"
