@@ -17,10 +17,7 @@ const BLOCK = "tab-actions";
 const TAB_HEIGHT = 35;
 // Room after the last button, like the shipped tab row's right padding.
 const END_PADDING = 12;
-// How far the buttons row reaches back into the shipped tab row's 12px right padding, left of this block,
-// so the first button sits about as close to Changes as Changes sits to Files. Herdr clips a block to its own
-// bounds, so this is only the first button's own left padding (9): more would cut into its icon.
-const PULL = 9;
+const BUTTON_PADDING = 9;
 
 // A PR's icon and tooltip, as the sidebar draws them (spaces-status/prs.js `prLook`, `prTip`; a mod can't import
 // from another mod's folder): the file per state, open and draft PRs colored by CI.
@@ -35,7 +32,7 @@ export default class TabActions extends View {
   // Sizes the block to the buttons' measured width. `on_size_change` reports window pixels, which grow with
   // zoom, while layout sizes are unzoomed px (the shipped tab row divides by zoom the same way).
   fit(width) {
-    const px = width > 0 ? Math.ceil(width / settings().zoom) - PULL + END_PADDING : 0;
+    const px = width > 0 ? Math.ceil(width / settings().zoom) + END_PADDING : 0;
     if (px === this.px || checking()) return;
     this.px = px;
     run("layout.resize", { id: BLOCK, px });
@@ -45,7 +42,10 @@ export default class TabActions extends View {
     const t = theme();
     const space = spaces().find(p => p.active);
     const stop = (_e, cx) => cx.stop_propagation();
-    const action = (id) => h_flex().id(id).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
+    const buttons = [];
+    // The shipped tab row already supplies the gap before the first action.
+    const action = (id) => h_flex().id(id).h(28).pl(buttons.length ? BUTTON_PADDING : 0).pr(BUTTON_PADDING)
+      .gap(6).flex_none().items_center().rounded(7)
       .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop);
 
@@ -57,7 +57,6 @@ export default class TabActions extends View {
     const showMe = spaceShowMe(terms);
     const ticket = spaceTicket(terms);
 
-    const buttons = [];
     if (pr) {
       buttons.push(action("pr").tooltip(prTip(pr))
         .on_click(() => { exec("open", [pr.url]).catch(() => {}); })
@@ -86,7 +85,7 @@ export default class TabActions extends View {
       const names = helpers.map((term) => term.name || term.template || term.program?.name || term.address);
       buttons.push(action("helpers").tooltip(`Helpers (${helpers.length})\n${names.join("\n")}`)
         // A popup opens at the pointer and is as tall as its rows; height is only the most.
-        .on_click(() => openOverlay({ mod: "space-helpers", kind: "popup", width: 260, height: 360, props: { terminals: helpers.map((term) => term.address) } }))
+        .on_click(() => openOverlay({ mod: "space-helpers", kind: "popup", width: 260, height: 360, props: { space: space.id } }))
         .child(svg("mods/workspace-chrome/terminal.svg").size(14).text_color(t.muted))
         .child(String(helpers.length)));
     }
@@ -97,7 +96,7 @@ export default class TabActions extends View {
     // block itself, which stays 0 when empty and otherwise grows by END_PADDING on every resize. items_start
     // keeps the slack after the last button.
     return div().size_full().flex().flex_col().justify_end().items_start()
-      .child(h_flex().id("tab-actions-row").ml(-PULL).h(TAB_HEIGHT).flex_none().items_center()
+      .child(h_flex().id("tab-actions-row").h(TAB_HEIGHT).flex_none().items_center()
         .on_size_change(({ width }) => this.fit(buttons.length > 0 ? width : 0))
         .children(buttons));
   }

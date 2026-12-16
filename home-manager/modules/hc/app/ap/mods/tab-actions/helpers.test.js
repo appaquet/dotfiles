@@ -35,6 +35,19 @@ const space1 = () => ({
 });
 
 describe("spaceHelpers", () => {
+  test("follows live membership when a helper joins, changes space or gets a pane", () => {
+    const data = space1();
+    const before = helpersOf(SPACE, data);
+    const child = term(`${MACHINE}/t300`, { parent: `${MACHINE}/t201` });
+    data.terminals.push(child);
+    expect(helpersOf(SPACE, data)).toEqual([...before, child.address]);
+
+    child.labels = { "herdr.space": LOCAL_SPACE };
+    expect(helpersOf(SPACE, data)).toEqual(before);
+    child.labels = null;
+    data.panes.push(pane(TAB, child.address));
+    expect(helpersOf(SPACE, data)).toEqual(before);
+  });
   test("lists the paneless children and grandchildren of the space's pane terminals, never the panes", () => {
     expect(helpersOf(SPACE, space1())).toEqual([`${MACHINE}/t1fs`, `${MACHINE}/t1ft`, `${MACHINE}/t201`, `${MACHINE}/t202`]);
   });

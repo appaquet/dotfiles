@@ -1,16 +1,20 @@
 // A space's helper terminals (background `hc run` terminals without a pane), as a popup opened by the
-// helpers button of the top bar (`tab-actions`) with props { terminals: [addresses] }. Rows look like the
+// helpers button of the top bar (`tab-actions`) with props { space }. Rows look like the
 // helper rows of Herdr's agents list. Clicking one, or Enter, closes the popup and peeks at the helper;
 // the peek's Keep button gives it a tab. ↑/↓ move, Esc closes. Rows are read live from `terminals()`,
 // so names and statuses stay current and helpers that end drop out.
 
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { agents, closeOverlay, props, run, terminals, theme } from "herdr";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
+import { agents, closeOverlay, panes, props, run, spaces, terminals, theme } from "herdr";
+import { spaceTerminals } from "./show-me.js";
+import { spaceHelpers } from "./helpers.js";
 
 export default class SpaceHelpers extends View {
   init(_props, cx) {
+    this.selected = null;
     this.at = 0;
+    this.scroll = ScrollHandle.new();
     this.handle = cx.focus_handle();
     this.handle.focus();
   }
@@ -22,8 +26,13 @@ export default class SpaceHelpers extends View {
 
   render(cx) {
     const t = theme();
-    const list = helpers(props()?.terminals ?? []);
-    this.at = Math.min(this.at, Math.max(list.length - 1, 0));
+    const list = helpers(props()?.space);
+    // Keep Enter aimed at the same terminal when earlier rows disappear.
+    const index = list.findIndex(({ term }) => term.address === this.selected);
+    const at = index < 0 ? Math.min(this.at, Math.max(0, list.length - 1)) : index;
+    if (list.length && (at !== this.at || index < 0)) this.scroll.scroll_to_item(at);
+    this.at = at;
+    this.selected = list[at]?.term.address ?? null;
     return v_flex()
       .id("space-helpers")
       .track_focus(this.handle)
@@ -35,6 +44,8 @@ export default class SpaceHelpers extends View {
       .on_key_down((e, cx) => {
         if ((e.key === "down" || e.key === "up") && list.length) {
           this.at = (this.at + (e.key === "down" ? 1 : list.length - 1)) % list.length;
+          this.selected = list[this.at].term.address;
+          this.scroll.scroll_to_item(this.at);
         } else if (e.key === "enter" && list[this.at]) {
           this.peek(list[this.at].term);
         } else if (e.key === "escape") {
@@ -44,18 +55,19 @@ export default class SpaceHelpers extends View {
       })
       .child(div().h(24).px(8).flex_none().text_size(11.5).font_medium().text_color(t.dim).child("Helpers"))
       .when(list.length === 0, (el) => el.child(div().h(28).px(8).text_color(t.muted).child("No helpers")))
-      .children(list.map(({ term, status }, i) => helperRow(t, term, status, i === this.at, () => this.peek(term))));
+      .when(list.length > 0, (el) => el.child(
+        v_flex().id("helper-list").min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
+          .children(list.map(({ term, status }, i) => helperRow(t, term, status, i === at, () => this.peek(term))))
+      ));
   }
 }
 
-// The still-live terminals among `addresses`, in that order, with the status their row shows. An agent's
-// own status wins, as in the agents list; a plain terminal's error shows as needing you.
-function helpers(addresses) {
-  const live = new Map(terminals().filter((k) => k.state === "live").map((k) => [k.address, k]));
+// Recompute membership for the opening space, even when another space becomes active.
+function helpers(space) {
+  if (!space) return [];
+  const model = { terminals: terminals(), panes: panes(), spaces: spaces() };
   const listed = new Map(agents().map((a) => [a.address, a.status]));
-  return addresses
-    .map((address) => live.get(address))
-    .filter(Boolean)
+  return spaceHelpers(spaceTerminals(space, model), model.panes)
     .map((term) => ({ term, status: listed.get(term.address) ?? (term.status === "error" ? "blocked" : term.status === "done" ? "idle" : term.status) }));
 }
 
