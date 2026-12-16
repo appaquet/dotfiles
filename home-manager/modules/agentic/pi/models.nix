@@ -116,13 +116,13 @@ in
 
       codex = {
         main = {
-          model = "openai/gpt-6.2-sol";
-          thinking = "high";
+          model = "openai/gpt-6.3-astra";
+          thinking = "low";
         };
         remap = {
           "scoped/junior" = {
             model = "opencode-go/deepseek-v4.1-flash";
-            thinking = "low";
+            thinking = "high";
           };
           "scoped/summary" = {
             model = "openai/gpt-6-luna";
@@ -130,7 +130,7 @@ in
           };
           "scoped/mid" = {
             model = "openai/gpt-6.1-terra";
-            thinking = "medium";
+            thinking = "high";
           };
           "scoped/senior" = {
             model = "openai/gpt-6.2-sol";
@@ -141,12 +141,12 @@ in
             thinking = "xhigh";
           };
           "scoped/principal" = {
-            model = "openai/gpt-6.2-astra";
+            model = "openai/gpt-6.3-astra";
             thinking = "medium";
           };
           "scoped/reviewer" = {
-            model = "openai/gpt-6.2-sol";
-            thinking = "medium";
+            model = "openai/gpt-6.3-astra";
+            thinking = "low";
           };
         };
       };
