@@ -82,9 +82,10 @@ in
     home.packages = lib.optional (cfg.package != null) cfg.package;
 
     warnings = lib.optional (cfg.package != null && cfg.package.version != shipped.version) ''
-      herdr-app is ${cfg.package.version}, but the own Herdr mods, layouts and keymap were verified against
-      ${shipped.version} (home-manager/modules/hc/shipped.nix). Run the herdr-update-check skill to see what
-      the shipped layouts and mods changed.
+      herdr-app ${cfg.package.version} is installed, but AP's Herdr setup was last updated for
+      ${shipped.version} (home-manager/modules/hc/shipped.nix), so the own mods, layouts and keymap
+      were never checked against this release. Run the herdr-update-check skill: it reports what the
+      shipped mods and layouts changed, ports what you approve, then updates shipped.nix.
     '';
 
     assertions = [
