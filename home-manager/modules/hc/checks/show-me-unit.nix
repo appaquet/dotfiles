@@ -1,9 +1,10 @@
 { pkgs }:
 
-# Unit tests for the matcher behind the show-me icon, the workspace URL and the space ticket: a
-# space's terminals are its `herdr.space`-labelled ones, its tab pane terminals, and their hc helper
-# children. Both mods carry the same module (a mod cannot import from another mod's folder), so the
-# suite runs both copies and fails when they drift apart.
+# Unit tests for the matcher behind the show-me icon, the workspace URL, the space ticket and the top
+# bar's helper terminals: a space's terminals are its `herdr.space`-labelled ones, its tab pane
+# terminals, and their hc helper children; its helpers are those without a pane. Both mods carry the
+# same show-me module (a mod cannot import from another mod's folder), so the suite runs both copies
+# and fails when they drift apart.
 
 pkgs.runCommand "show-me-unit-check"
   {
@@ -14,6 +15,8 @@ pkgs.runCommand "show-me-unit-check"
     mkdir -p suite/tab-actions suite/spaces-status
     cp ${../app/ap/mods/tab-actions/show-me.js} suite/tab-actions/show-me.js
     cp ${../app/ap/mods/tab-actions/show-me.test.js} suite/tab-actions/show-me.test.js
+    cp ${../app/ap/mods/tab-actions/helpers.js} suite/tab-actions/helpers.js
+    cp ${../app/ap/mods/tab-actions/helpers.test.js} suite/tab-actions/helpers.test.js
     cp ${../app/ap/mods/spaces-status/show-me.js} suite/spaces-status/show-me.js
     cp ${../app/ap/mods/spaces-status/show-me.test.js} suite/spaces-status/show-me.test.js
     cd suite

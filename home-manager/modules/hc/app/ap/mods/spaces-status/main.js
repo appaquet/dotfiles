@@ -1,8 +1,6 @@
 // Workspace spaces, drawn like the shipped sheet-side sidebar's list (sheet-side/spaces.js: marks per the
 // layout's Space marks option, row and rail look): stable space colors, worktrees under their checkout,
-// grouped by machine when more than one is known. At a row's end, a terminal icon with the count of the
-// space's helper terminals (paneless `hc run` children, which Herdr's agents list only shows under a
-// running agent; a click lists them in the space-helpers popup), the GitHub PR of
+// grouped by machine when more than one is known. At a row's end, the GitHub PR of
 // the jj bookmark its first terminal is on (shape for its state, color for its CI;
 // a click opens it) and the space's most urgent agent status. Click to switch,
 // right-click for its menu, drag to reorder. Switches to a space `jjwh` asks to show.
@@ -18,7 +16,6 @@ import { repoName, spaceAvatar, EMOJI } from "./names.js";
 import { readMachineOrder, resolveMachineOrder, moveMachine, trackMachinePress, releaseMachinePress } from "./machine-order.js";
 import { visibleNavOrder, step } from "./nav.js";
 import { spaceTerminals, spaceUrl, spaceTicket, spaceShowMe, showMeTip } from "./show-me.js";
-import { spaceHelpers } from "./helpers.js";
 import { FORWARDS_KEY, parseSpec, planForwards, forwardCommand, forwardTip } from "./forwards.js";
 import { SHOW_LABEL, spacesToShow } from "./show.js";
 
@@ -867,31 +864,6 @@ export default class Spaces extends View {
       .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim));
   }
 
-  // The space's helper terminals (background terminals without a pane) and how many. A click lists them
-  // in the space-helpers popup, where one click peeks at a helper; the press stops here, like the PR icon.
-  helpersIcon(w, helpers, t) {
-    const names = helpers.map((term) => term.name || term.template || term.program?.name || term.address);
-    return h_flex()
-      .id(`helpers-${w.id}`)
-      .flex_none()
-      .gap(2)
-      .px(2)
-      .py(2)
-      .rounded(4)
-      .items_center()
-      .cursor_pointer()
-      .hover((s) => s.bg(t.hover))
-      .tooltip(`Helpers (${helpers.length})\n${names.join("\n")}`)
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => {
-        cx.stop_propagation();
-        // A popup is as tall as its rows; height is only the most.
-        openOverlay({ mod: "space-helpers", kind: "popup", width: 260, height: 360, props: { terminals: helpers.map((term) => term.address) } });
-      })
-      .child(svg("mods/workspace-chrome/terminal.svg").size(12).text_color(t.muted))
-      .child(div().text_size(10.5).text_color(t.muted).child(String(helpers.length)));
-  }
-
   // Click opens the space's workspace URL in the browser.
   urlIcon(w, url, t) {
     return div()
@@ -990,7 +962,6 @@ export default class Spaces extends View {
     const drop = this.over === w.id ? this.dropOn(w) : null;
     const pr = (shared("space.prs") ?? {})[w.id];
     const terms = spaceTerminals(w.id, model);
-    const helpers = spaceHelpers(terms, model.panes);
     const showMe = spaceShowMe(terms);
     const url = spaceUrl(terms);
     const forwards = (shared(FORWARDS_KEY) ?? {})[w.id];
@@ -1050,7 +1021,6 @@ export default class Spaces extends View {
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(label))
           .when(kids > 0 && this.repoFolded.has(g.repo), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(String(kids))))
           .child(div().flex_1())
-          .when(helpers.length > 0, (el) => el.child(this.helpersIcon(w, helpers, t)))
           .when(Boolean(url), (el) => el.child(this.urlIcon(w, url, t)))
           .when(showMe.length > 0, (el) => el.child(this.showMeIcon(w, showMe, t)))
           .when(Boolean(ticket), (el) => el.child(this.ticketIcon(w, ticket, t)))

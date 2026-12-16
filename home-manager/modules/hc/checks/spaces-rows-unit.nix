@@ -1,6 +1,6 @@
 { pkgs }:
 
-# Unit tests for worktree grouping and folding, folder grouping, the sidebar's saved machine order, sidebar-order navigation, space/repo naming, and a space's paneless helper terminals.
+# Unit tests for worktree grouping and folding, folder grouping, the sidebar's saved machine order, sidebar-order navigation, and space/repo naming.
 # The suite imports the helpers without needing the app or the linked mod folder.
 pkgs.runCommand "spaces-rows-unit-check"
   {
@@ -19,9 +19,6 @@ pkgs.runCommand "spaces-rows-unit-check"
     cp ${../app/ap/mods/spaces-status/folders.test.js} suite/folders.test.js
     cp ${../app/ap/mods/spaces-status/names.js} suite/names.js
     cp ${../app/ap/mods/spaces-status/names.test.js} suite/names.test.js
-    cp ${../app/ap/mods/spaces-status/show-me.js} suite/show-me.js
-    cp ${../app/ap/mods/spaces-status/helpers.js} suite/helpers.js
-    cp ${../app/ap/mods/spaces-status/helpers.test.js} suite/helpers.test.js
     cd suite
     if ! HOME=$TMPDIR bun test >unit.out 2>&1; then
       cat unit.out >&2
