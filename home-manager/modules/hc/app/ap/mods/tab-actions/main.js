@@ -43,8 +43,7 @@ export default class TabActions extends View {
     const space = spaces().find(p => p.active);
     const stop = (_e, cx) => cx.stop_propagation();
     const buttons = [];
-    // The shipped tab row already supplies the gap before the first action.
-    const action = (id) => h_flex().id(id).h(28).pl(buttons.length ? BUTTON_PADDING : 0).pr(BUTTON_PADDING)
+    const action = (id) => h_flex().id(id).h(28).px(BUTTON_PADDING)
       .gap(6).flex_none().items_center().rounded(7)
       .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop);
