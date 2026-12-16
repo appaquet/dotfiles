@@ -31,12 +31,12 @@ let
 
     # https://github.com/dbachelder/pi-btw
     {
-      package = "npm:pi-btw@0.9.1";
+      package = "npm:pi-btw@0.10.0";
     }
 
     # https://github.com/tintinweb/pi-subagents
     {
-      package = "npm:@tintinweb/pi-subagents@0.26.3";
+      package = "npm:@tintinweb/pi-subagents@0.27.0";
       files = {
         ".pi/agent/subagents.json".text = builtins.toJSON {
           disableDefaultAgents = true;
