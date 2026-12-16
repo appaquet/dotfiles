@@ -1,5 +1,5 @@
 // A space's helper terminals (background `hc run` terminals without a pane), as a popup opened by the
-// helpers button of the top bar (`tab-actions`) with props { space }. Rows look like the
+// sidebar or top bar with props { space }. Rows look like the
 // helper rows of Herdr's agents list. Clicking one, or Enter, closes the popup and peeks at the helper;
 // the peek's Keep button gives it a tab. ↑/↓ move, Esc closes. Rows are read live from `terminals()`,
 // so names and statuses stay current and helpers that end drop out.

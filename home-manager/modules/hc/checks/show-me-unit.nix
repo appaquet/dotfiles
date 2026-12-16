@@ -20,6 +20,7 @@ pkgs.runCommand "show-me-unit-check"
     cp ${../app/ap/mods/spaces-status/show-me.test.js} suite/spaces-status/show-me.test.js
     cmp suite/tab-actions/show-me.js ${../app/ap/mods/space-helpers/show-me.js}
     cmp suite/tab-actions/helpers.js ${../app/ap/mods/space-helpers/helpers.js}
+    cmp suite/tab-actions/helpers.js ${../app/ap/mods/spaces-status/helpers.js}
     cd suite
 
     for f in show-me.js show-me.test.js; do
