@@ -90,17 +90,25 @@ def case_wrapper_usage(monitor_fish):
 
 def case_fg_resumes_same_job_with_input(monitor_fish):
     with Fish(monitor_fish) as f:
-        # Wait for the input line with head -n 1: bash's read builtin may not resume
-        # after the job is suspended and continued.
-        f.start("sh -c 'echo PID1=$$; echo RE\"\"ADY; x=$(head -n 1); echo GOT=$x PID2=$$; exit 4'")
+        # Python's buffered stdin retries reads interrupted by the suspend and resume.
+        # Split READY so the command echo cannot be mistaken for the job's output.
+        program = (
+            'import os, sys; print(f"PID1={os.getpid()}"); print("RE" "ADY", flush=True); '
+            'line = sys.stdin.buffer.readline(); print(f"PID2={os.getpid()}"); '
+            'print(f"GOT={line!r}"); sys.exit(4)'
+        )
+        f.start(f"'{sys.executable}' -c '{program}'")
         f.suspend()
         f.send(b"monitor fg\r")
         f.expect(b"to foreground")
         f.send(b"hello\r")
         f.wait_prompt()
         f.assert_states(["working", "error"])
-        pid1 = f.match(rb"PID1=(\d+)")
-        f.assert_output(b"GOT=hello PID2=" + pid1)
+        pid1 = f.match(rb"PID1=(\d+)\r\n")
+        pid2 = f.match(rb"PID2=(\d+)\r\n")
+        if pid1 != pid2:
+            raise AssertionError(f"expected resumed PID {pid1.decode()}, got {pid2.decode()}\n{f._tail()}")
+        f.assert_output(b"\r\nGOT=b'hello\\n'\r\n")
 
 
 def case_fg_success(monitor_fish):
