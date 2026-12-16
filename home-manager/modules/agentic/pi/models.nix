@@ -151,7 +151,6 @@ in
         };
       };
 
-      # See docs/features/2026/08/28-pi-opencode-scope for calculation
       go = {
         main = {
           model = "opencode-go/deepseek-v4.1-flash";
@@ -171,20 +170,20 @@ in
             thinking = "high";
           };
           "scoped/senior" = {
-            model = "opencode-go/glm-5.3-flash";
-            thinking = "medium";
+            model = "opencode-go/minimax-m4";
+            thinking = "max";
           };
           "scoped/staff" = {
-            model = "opencode-go/glm-5.3-flash";
+            model = "opencode-go/minimax-m4";
             thinking = "max";
           };
           "scoped/principal" = {
-            model = "opencode-go/glm-5.3";
+            model = "opencode-go/kimi-k3.1-pro";
             thinking = "max";
           };
           "scoped/reviewer" = {
-            model = "opencode-go/qwen3.8-flash";
-            thinking = "high";
+            model = "opencode-go/minimax-m4";
+            thinking = "max";
           };
         };
       };

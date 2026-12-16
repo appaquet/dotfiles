@@ -6,6 +6,10 @@
     pi = {
       model = "scoped/reviewer";
     };
+    claude = {
+      model = "fable";
+      effort = "low";
+    };
   };
 
   permission = {
