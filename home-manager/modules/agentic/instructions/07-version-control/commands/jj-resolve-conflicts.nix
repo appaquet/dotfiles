@@ -47,7 +47,7 @@
 
         4. Update project state and report
            * Only after the original tree and project link are restored, update the sub-phase tasks with each change's affected files and outcome. Record conflicts that disappeared through cascading rebases as auto-resolved
-           * Mark tasks `[x]` only when their acceptance criteria pass. If conflicts or validation failures remain, leave the relevant task `[~]` with the blocker
+           * Mark tasks `[x]` only when their acceptance criteria pass; write the timing annotation per the task format when changing a task's status. If conflicts or validation failures remain, leave the relevant task `[~]` with the blocker
            * Report the changes resolved, conflicts that cascaded away, verification results, and any unresolved blocker
       '';
     };

@@ -34,6 +34,7 @@
              * Add new if arose during work
            * Tasks
              * Update statuses (validate ACs)
+             * Write or keep task timing annotations following the task format: stamp the current clock time when a status changes now, keep existing times, and never backfill
              * Add new discovered
            * Files
              * Update with changes

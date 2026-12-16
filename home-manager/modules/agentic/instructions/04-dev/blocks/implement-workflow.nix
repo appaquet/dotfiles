@@ -42,7 +42,7 @@
         5. Implement tasks
            * Update documentation if existing:
              * Mark phase doc task `[~]` when starting, `[x]` when done
-               Like task format dictates. Done = all ACs verified passing
+               Follow the task format, including its timing annotation. Done = all ACs verified passing
              * Add new tasks discovered to phase doc
              * Note critical decisions
              * Before marking task done: verify each AC sub-item passes
