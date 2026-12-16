@@ -28,8 +28,10 @@ HOSTS=(
   vps:nixos
   mbpapp:darwin
   exapp:darwin
+
   sparkbud1:linux
   sparkbud2:linux
+  justmac:darwin
 )
 
 ALL_HOSTS=()
