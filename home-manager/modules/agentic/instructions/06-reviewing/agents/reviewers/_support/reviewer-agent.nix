@@ -1,5 +1,6 @@
-# Agent attributes shared by every reviewer agent: the pi reviewer model, and no sub-agent
-# delegation on any harness. Each reviewer merges its own description and content on top.
+# Agent attributes shared by every reviewer agent: the pi reviewer model, no sub-agent delegation,
+# and no file editing tools on harnesses that support a tool deny (reviewers only report findings).
+# Each reviewer merges its own description and content on top.
 {
   model = {
     pi = {
@@ -10,12 +11,22 @@
   permission = {
     opencode = {
       task = "deny";
+      edit = "deny";
     };
     claude = {
-      disallowedTools = [ "Agent" ];
+      disallowedTools = [
+        "Agent"
+        "Edit"
+        "Write"
+        "NotebookEdit"
+      ];
     };
     pi = {
       allowedSubagents = false;
+      disallowedTools = [
+        "edit"
+        "write"
+      ];
     };
   };
 }

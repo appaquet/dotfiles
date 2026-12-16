@@ -22,6 +22,9 @@
              scope.skills."review-comments".reference
            }: it owns the search, the addressing rules, and the review change lifecycle
            * Search for comments as it describes
+           * Add the unanchored findings ${
+             scope.commands."review-launch".reference
+           } handed over in this session, if any. They go through the same steps as comments; with no comment in the code, there is none to remove
 
         2. Research for each comment
            * Read surrounding code to understand the issue

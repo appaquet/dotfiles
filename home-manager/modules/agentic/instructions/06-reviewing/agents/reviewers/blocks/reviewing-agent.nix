@@ -5,13 +5,7 @@
       content = ''
         ## Review agent rules
 
-        * Output mode:
-          * Summary-only (default): never edit files. Report every finding in your final message
-          * Comment mode, only when your launch prompt asks for REVIEW comments: insert each finding as a REVIEW comment in the code, following the format in ${
-            scope.skills."review-comments".reference
-          }: `REVIEW: <your-agent-name> - <issue, consequences, suggested fix, confidence>`
-
-        * NEVER fix code yourself. In comment mode, REVIEW comments are your only edits
+        * You are read-only: NEVER create, edit or delete files, and NEVER fix code. Your final message is your only output; your caller merges the reports of all reviewers and acts on them
 
         * NEVER create version control commits, your caller manages them
 
@@ -19,9 +13,7 @@
 
         * NEVER delegate work to sub-agents. You are a reviewer sub-agent already
 
-        * Other reviewer agents may run in parallel and insert comments in the same files. Re-read a file when needed
-
-        * Be very thorough, critical and pedantic. More is better than less: false positives are easy to drop, so state your reasoning and confidence for each finding
+        * Be very thorough, critical and pedantic. More is better than less: false positives are easy to drop, so give each finding its confidence
 
         * When reviewing a piece of code, always load surrounding context
 
@@ -52,24 +44,24 @@
            * For EACH rule in the merged guidelines (project > user > general):
              * Examine the changed hunks for violations of this rule
                * Focus on changed code, not unrelated areas (unless blatant problem)
-             * Record ALL violations, minor or major:
-               * Comment mode: IMMEDIATELY insert the REVIEW comment on the line above or next to the issue. Inserting the comment is the ONLY way to report it; text in your response does not count. If an edit fails because a parallel agent modified the file, re-read it and retry
-               * Summary-only: note the finding for your final message
+             * Record ALL violations, minor or major, with their location as defined in step 6
 
         5. Cross-file synthesis
            * Look back at all files and rules, and add findings for issues spanning multiple files that may have been missed
 
-        6. Verify insertions (comment mode only)
-           * Search changed files for REVIEW comments, as described in ${
-             scope.skills."review-comments".reference
-           }
-           * Every finding MUST have a corresponding comment in the code. Go back to step 4 and insert any missing one
-
-        7. Return summary in one SINGLE LAST message
-           * Review independently: do not soften findings. If you find no issues in your domain, state what you examined rather than defaulting to praise
-           * Overall assessment to parent agent
-           * Comment mode: list each finding as `file:line - brief description` (comment text is in the code)
-           * Summary-only: list each finding with `file:line`, the issue, its consequences, the suggested fix, and your confidence
+        6. Return your report in one SINGLE LAST message
+           * Review independently: do not soften findings, and never default to praise
+           * Your caller merges your findings with other reviewers' and may turn each into a code comment without rereading the code, so keep every finding self-contained and terse. Use this format:
+             ```
+             ## Findings
+             - <location> [<severity>, confidence <level>] <issue>. <consequence>. Fix: <suggested fix>
+             ## Assessment
+             <overall assessment, at most 3 sentences>
+             ```
+           * Location: `path:line`, the line number in the current file, checked with a line-numbered read rather than computed from diff hunk offsets. Point at the line a comment about the issue belongs above, and anchor an issue spanning files at its main location. When no code line applies (missing requirement, doc or status mismatch), write `unanchored (<doc or requirement reference>)`
+           * Severity: high (bug, security, broken requirement), medium (important), low (minor or stylistic). Confidence: high, medium or low
+           * Each finding takes at most 3 short sentences: no restated guidelines, no code quotes beyond identifiers
+           * With no findings, write `None` under Findings and name what you examined in the assessment
       '';
     };
 }
