@@ -7,15 +7,28 @@
 // herdr-core reports connected (data.js, copied from PostHog's claude-usage mod, for this machine; sources.js and
 // remote.js for the others), read at most once a minute and only while the window is active; the budget from
 // pace.js. Being always on screen, it also records when each space was last shown, for the `goto` picker's ordering.
+// Codex plan usage comes from the local `herdr-codex-usage` helper, polled at most once a minute while active
+// with capped backoff and rendered as its own `OAI` pill.
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, theme, run, window, keys, shared, setShared } from "herdr";
+import { exec, spaces, theme, run, window, keys, shared, setShared } from "herdr";
 import { DAYS, resetText } from "./clock.js";
 import { tierOf } from "./color.js";
 import { WINDOWS, limits, ensureDataDir, prune } from "./data.js";
 import { WORK, leftPercent, paceFor, showBudget } from "./pace.js";
-import { mergeWindows } from "./sources.js";
+import {
+  codexAttempt,
+  codexDue,
+  codexFailure,
+  codexSuccess,
+  compareScopes,
+  isCodexScope,
+  mergeWindows,
+  parseDump,
+  windowTitle,
+  windowsOf,
+} from "./sources.js";
 import { fetchMachine, pollableMachines } from "./remote.js";
 
 const REFRESH_EVERY = 60000;
@@ -23,6 +36,9 @@ const REFRESH_EVERY = 60000;
 // instead of up to a minute later.
 const WAKE_EVERY = 2000;
 const PRUNE_EVERY = 3600000;
+
+// The helper caps its own curl at 5 s; the exec timeout leaves it room to exit cleanly before the next refresh.
+const CODEX_TIMEOUT = 8000;
 const DIM_AFTER = 3600000;
 const SEEN = "status-bar.usage-seen";
 const SPACE_SEEN = "space.seen";
@@ -39,11 +55,24 @@ const DETAIL_SIZE = 11.2;
 // healthy tier keeps the segment's own muted colour, so the bar only stands out once a window is nearly spent.
 const TIER_TOKEN = { normal: "muted", warn: "ansi3", crit: "ansi1" };
 
+// Provider chip colours: Claude personal orange, scoped Claude green, OpenAI black on white.
+const CHIP = {
+  claude: "#d97757",
+  scoped: "#bce74a",
+  openai: "#ffffff",
+};
+const CHIP_TEXT = {
+  claude: "#0a0f0d",
+  scoped: "#0a0f0d",
+  openai: "#000000",
+};
+
 export default class WorkspaceStatus extends View {
   init(_props, cx) {
     this.usage = {};
     this.local = {}; // this machine's windows
     this.remote = {}; // machine -> the windows its last successful read reported
+    this.codex = { windows: {}, failures: 0, nextAt: 0, lastAttempt: 0 }; // local Codex usage and poll backoff
     this.refreshedAt = 0;
     this.seenActive = false;
     this.refreshing = false;
@@ -64,33 +93,61 @@ export default class WorkspaceStatus extends View {
     this.seenActive = true;
   }
 
-  // This machine's files plus one round trip per connected machine, all at once. The reports are rebuilt every time, so
-  // a machine that is gone, asleep or renamed stops contributing instead of pinning the bar at its last numbers; and
-  // only one refresh runs at a time, so alt-tabbing cannot stack polls.
+  // This machine's Claude files and every connected machine's Claude dump run alongside the local Codex helper.
+  // Each source keeps its own state and failures stay isolated; only one refresh runs at a time, so alt-tabbing
+  // cannot stack polls.
   refresh(cx) {
     if (this.refreshing) return;
     this.refreshing = true;
     this.refreshedAt = Date.now();
+    const now = this.refreshedAt;
     cx.spawn(async (cx) => {
       try {
-        const mine = await limits().catch(() => null);
-        if (mine) this.local = mine.windows;
-
-        const machines = await pollableMachines();
-        const reports = await Promise.all(machines.map((name) => fetchMachine(name)));
-        const remote = {};
-        machines.forEach((name, i) => {
-          if (!reports[i].failed) remote[name] = reports[i].windows;
-        });
-        this.remote = remote;
-
-        this.usage = mergeWindows(this.local, ...Object.values(this.remote));
+        await Promise.allSettled([this.pollClaude(), this.pollCodex(now)]);
+        this.usage = mergeWindows(this.local, ...Object.values(this.remote), this.codex.windows);
         this.remember();
         cx.notify();
       } finally {
         this.refreshing = false;
       }
     });
+  }
+
+  // This machine's Claude files plus one round trip per connected machine, rebuilt each time so a machine that is
+  // gone, asleep or renamed stops contributing instead of pinning the bar at its last numbers.
+  async pollClaude() {
+    const mine = await limits().catch(() => null);
+    if (mine) this.local = mine.windows;
+
+    const machines = await pollableMachines();
+    const reports = await Promise.all(machines.map((name) => fetchMachine(name)));
+    const remote = {};
+    machines.forEach((name, i) => {
+      if (!reports[i].failed) remote[name] = reports[i].windows;
+    });
+    this.remote = remote;
+  }
+
+  // The local helper is polled at most once a minute while the window is active. A failed run keeps the last
+  // good windows and backs off from the attempt start instead of clearing the pill.
+  async pollCodex(now) {
+    if (!window()?.active) return;
+    if (!codexDue(this.codex, now)) return;
+    this.codex = codexAttempt(this.codex, now);
+
+    let result = null;
+    try {
+      result = await exec("herdr-codex-usage", [], { timeout: CODEX_TIMEOUT });
+    } catch {
+      // exec failures take the same backoff path as a non-zero helper exit.
+    }
+
+    const windows = result?.code === 0 ? windowsOf(parseDump(result.stdout)) : {};
+    if (Object.keys(windows).length > 0) {
+      this.codex = codexSuccess(this.codex, windows);
+    } else {
+      this.codex = codexFailure(this.codex, now);
+    }
   }
 
   // Payloads only change on a Claude reply, so the last time the numbers moved tells how stale they are.
@@ -118,30 +175,31 @@ export default class WorkspaceStatus extends View {
     return key ? `${key}  commands` : "commands";
   }
 
-  // One pill per scope: `pers [5h 82% · wk 2% (1%/d)] · vlx [5h 20% · wk 62% (21%/d)]`. Personal and scoped
+  // One pill per scope: `CLD [5h 82% · wk 2% (1%/d)] · vlx [5h 20% · wk 62% (21%/d)]`. Personal and scoped
   // Claude instances share one dump, so the windows are merged per scope and never overwrite each other. The
   // weekly spend budget is a smaller parenthetical; the 5-hour window's end time lives in the tooltip, not the bar.
   // Pills dim after a stale read. null when no payload has ever been tapped.
   usageSegment(t) {
-    const scopes = Object.keys(this.usage ?? {}).sort((a, b) =>
-      a === "personal" ? -1 : b === "personal" ? 1 : a.localeCompare(b),
-    );
+    const scopes = Object.keys(this.usage ?? {}).sort(compareScopes);
     if (scopes.length === 0) return null;
 
     const now = Date.now();
     const at = shared(SEEN)?.at;
     const old = Boolean(at) && now - at > DIM_AFTER;
     const pills = [];
-    const tip = [];
     for (const scope of scopes) {
       const bucket = this.usage[scope];
       const shown = WINDOWS.filter((w) => SHOWN.includes(w.key) && bucket[w.key]);
       if (shown.length === 0) continue;
-      const tag = scope === "personal" ? "pers" : scope;
-      const chip = tag === "pers" ? t.ansi6 : t.ansi5;
+      const codex = isCodexScope(scope);
+      const kind = codex ? "openai" : scope === "personal" ? "claude" : "scoped";
+      const tag = (codex ? "OAI" : scope === "personal" ? "CLD" : scope).toUpperCase();
+      const chip = CHIP[kind];
+      const ink = CHIP_TEXT[kind];
+      const tip = [];
       const parts = [
         div().flex_none().px(4).py(1).rounded(3).bg(old ? t.dim : chip).font_semibold()
-          .text_size(9.5).text_color(old ? t.dim : "#0a0f0d").child(tag.toUpperCase()),
+          .text_size(9.5).text_color(old ? t.dim : ink).child(tag),
       ];
       for (const w of shown) {
         const v = bucket[w.key];
@@ -157,17 +215,17 @@ export default class WorkspaceStatus extends View {
         if (w.key === BAR_BUDGET && showBudget(p)) {
           parts.push(div().flex_none().text_size(DETAIL_SIZE).child(` (${Math.round(p.perUnit)}%/${p.unit})`));
         }
-        tip.push(`${tag}: ${w.title}: ${resetText(v.resets)}`);
+        tip.push(`${tag}: ${windowTitle(scope, w)}: ${resetText(v.resets)}`);
         if (p) tip.push(`${tag}: ${NAMES[w.key] ?? w.label} left: ${Math.round(p.left)}% over ${spanText(p.span, p.unit)}`);
       }
+      tip.push(workText());
       pills.push(
-        h_flex().id("usage-pill").px(6).py(1.5).rounded(4).border(1).border_color(t.border).bg(t.raised)
-          .gap(5).items_center().text_color(old ? t.dim : t.muted).children(parts),
+        h_flex().id(`usage-pill-${scope}`).px(6).py(1.5).rounded(4).border(1).border_color(t.border).bg(t.raised)
+          .gap(5).items_center().text_color(old ? t.dim : t.muted).tooltip(tip.join("\n")).children(parts),
       );
     }
     if (pills.length === 0) return null;
-    tip.push(workText());
-    return h_flex().id("usage").gap(6).items_center().tooltip(tip.join("\n")).children(pills);
+    return h_flex().id("usage").gap(6).items_center().children(pills);
   }
 
   render() {

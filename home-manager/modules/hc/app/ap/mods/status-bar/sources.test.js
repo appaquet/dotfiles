@@ -6,7 +6,22 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SEPARATOR, mergeWindows, parseDump, sourceCommand, windowsOf } from "./sources.js";
+import {
+  CODEX_BACKOFF_MAX,
+  CODEX_INTERVAL,
+  SEPARATOR,
+  codexAttempt,
+  codexDue,
+  codexFailure,
+  codexSuccess,
+  compareScopes,
+  isCodexScope,
+  mergeWindows,
+  parseDump,
+  sourceCommand,
+  windowTitle,
+  windowsOf,
+} from "./sources.js";
 
 const RESET_5H = 1795027200;
 const RESET_WEEK = 1795176000;
@@ -195,5 +210,138 @@ describe("sourceCommand", () => {
 
     expect(dump.exitCode).toBe(0);
     expect(parseDump(dump.out)).toEqual([]);
+  });
+});
+
+describe("codex scopes", () => {
+  test("separates Codex scopes from Claude scopes and sorts them after Claude", () => {
+    expect(isCodexScope("codex-1a2b3c4d")).toBe(true);
+    expect(isCodexScope("personal")).toBe(false);
+    expect(isCodexScope("vlx")).toBe(false);
+
+    expect(["codex-2", "vlx", "personal", "codex-1"].sort(compareScopes)).toEqual([
+      "personal",
+      "vlx",
+      "codex-1",
+      "codex-2",
+    ]);
+  });
+
+  test("uses Codex window titles only for Codex scopes", () => {
+    const five = { key: "five_hour", label: "5h", title: "5-hour Claude limit" };
+    const week = { key: "seven_day", label: "wk", title: "Weekly Claude limit" };
+
+    expect(windowTitle("personal", five)).toBe("5-hour Claude limit");
+    expect(windowTitle("vlx", week)).toBe("Weekly Claude limit");
+    expect(windowTitle("codex-1a2b3c4d", five)).toBe("Codex 5-hour limit");
+    expect(windowTitle("codex-1a2b3c4d", week)).toBe("Codex weekly limit");
+  });
+
+  test("merges Codex windows under their own scope without touching Claude's", () => {
+    const claude = windowsOf([payload(9, 46)]);
+    const codex = windowsOf([
+      {
+        scope: "codex-1a2b3c4d",
+        rate_limits: {
+          five_hour: window(12, RESET_5H),
+          seven_day: window(3, RESET_WEEK),
+        },
+      },
+    ]);
+
+    expect(mergeWindows(claude, codex)).toEqual({
+      personal: {
+        five_hour: { used: 9, resets: RESET_5H },
+        seven_day: { used: 46, resets: RESET_WEEK },
+      },
+      "codex-1a2b3c4d": {
+        five_hour: { used: 12, resets: RESET_5H },
+        seven_day: { used: 3, resets: RESET_WEEK },
+      },
+    });
+  });
+});
+
+describe("codex polling state", () => {
+  test("polls once per minute and keeps the previous windows on failure", () => {
+    const windows = { "codex-1a2b3c4d": { five_hour: { used: 12, resets: RESET_5H } } };
+    let state = { windows: {}, failures: 0, nextAt: 0, lastAttempt: 0 };
+
+    expect(codexDue(state, 0)).toBe(true);
+    state = codexAttempt(state, 1000);
+    expect(codexDue(state, 1000 + CODEX_INTERVAL - 1)).toBe(false);
+    expect(codexDue(state, 1000 + CODEX_INTERVAL)).toBe(true);
+
+    state = codexSuccess(state, windows);
+    expect(state).toEqual({ windows, failures: 0, nextAt: 0, lastAttempt: 1000 });
+    expect(codexDue(state, 1000 + CODEX_INTERVAL - 1)).toBe(false);
+    expect(codexDue(state, 1000 + CODEX_INTERVAL)).toBe(true);
+
+    state = codexFailure(codexAttempt(state, 1000 + CODEX_INTERVAL), 1000 + CODEX_INTERVAL);
+    expect(state.windows).toEqual(windows);
+    expect(state.failures).toBe(1);
+    expect(state.nextAt).toBe(1000 + 2 * CODEX_INTERVAL);
+  });
+
+  test("backs off 1, 2, 4, then 5 minutes and resets after success", () => {
+    let state = { windows: {}, failures: 0, nextAt: 0, lastAttempt: 0 };
+    const delays = [];
+    let now = 1000000;
+    for (let i = 0; i < 5; i++) {
+      state = codexAttempt(state, now);
+      state = codexFailure(state, now);
+      delays.push(state.nextAt - now);
+      now = state.nextAt;
+    }
+
+    expect(delays).toEqual([60000, 120000, 240000, 300000, 300000]);
+    expect(CODEX_BACKOFF_MAX).toBe(300000);
+
+    state = codexSuccess(codexAttempt(state, now), {
+      "codex-1a2b3c4d": { five_hour: { used: 1, resets: RESET_5H } },
+    });
+    expect(state.failures).toBe(0);
+    expect(state.nextAt).toBe(0);
+    expect(codexDue(state, now + CODEX_INTERVAL - 1)).toBe(false);
+    expect(codexDue(state, now + CODEX_INTERVAL)).toBe(true);
+  });
+
+  test("measures backoff from the attempt start so retries line up with the refresh grid", () => {
+    const started = 1000000;
+    let state = codexAttempt({ windows: {}, failures: 0, nextAt: 0, lastAttempt: 0 }, started);
+    state = codexFailure(state, started);
+    expect(state.nextAt).toBe(started + CODEX_INTERVAL);
+    expect(codexDue(state, started + CODEX_INTERVAL - 1)).toBe(false);
+    expect(codexDue(state, started + CODEX_INTERVAL)).toBe(true);
+
+    const second = started + CODEX_INTERVAL;
+    state = codexFailure(codexAttempt(state, second), second);
+    expect(state.nextAt).toBe(second + 2 * CODEX_INTERVAL);
+    expect(codexDue(state, second + 2 * CODEX_INTERVAL - 1)).toBe(false);
+    expect(codexDue(state, second + 2 * CODEX_INTERVAL)).toBe(true);
+  });
+
+  test("never attempts more than once per minute across successes and failures on a refresh grid", () => {
+    const REFRESH = 60000;
+    let state = { windows: {}, failures: 0, nextAt: 0, lastAttempt: 0 };
+    const outcomes = [false, false, true, false, true];
+    const attempts = [];
+
+    for (let now = 0; now <= 12 * REFRESH; now += REFRESH) {
+      if (!codexDue(state, now)) continue;
+      attempts.push(now);
+      state = codexAttempt(state, now);
+      const ok = outcomes.shift() ?? true;
+      state = ok
+        ? codexSuccess(state, { "codex-1a2b3c4d": { five_hour: { used: 1, resets: RESET_5H } } })
+        : codexFailure(state, now);
+    }
+
+    expect(attempts).toEqual([
+      0, 60000, 180000, 240000, 300000, 360000, 420000, 480000, 540000, 600000, 660000, 720000,
+    ]);
+    for (let i = 1; i < attempts.length; i++) {
+      expect(attempts[i] - attempts[i - 1]).toBeGreaterThanOrEqual(CODEX_INTERVAL);
+    }
   });
 });

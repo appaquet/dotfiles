@@ -1,6 +1,5 @@
-// Payload parsing and window merging for machines other than this one: the status bar reads each machine's
-// `data/claude-usage/sessions` dump and merges every source. No `herdr` import lives here, so the bun check can
-// load this file; `data.js` imports the app API and cannot be imported by a test.
+// Payload parsing, window merging, and local Codex poll/schedule helpers for the status bar. No `herdr` import lives
+// here, so the bun check can load this file; `data.js` imports the app API and cannot be imported by a test.
 
 // The windows a payload may carry. `data.js` lists the same three and cannot be imported for the reason above.
 export const WINDOW_KEYS = ["five_hour", "seven_day", "spend_limit"];
@@ -73,6 +72,68 @@ export function mergeWindows(...maps) {
     }
   }
   return merged;
+}
+
+// Codex scopes are keyed `codex-<account fingerprint>` by the local helper, so they never share Claude's
+// `personal`/scoped names. Codex pills sort after Claude scopes and use Codex-specific tooltip titles.
+export function isCodexScope(scope) {
+  return typeof scope === "string" && scope.startsWith("codex-");
+}
+
+export function compareScopes(a, b) {
+  const rank = (scope) => (scope === "personal" ? 0 : isCodexScope(scope) ? 2 : 1);
+  return rank(a) - rank(b) || String(a).localeCompare(String(b));
+}
+
+export function windowTitle(scope, entry) {
+  if (!isCodexScope(scope)) return entry.title;
+  if (entry.key === "five_hour") return "Codex 5-hour limit";
+  if (entry.key === "seven_day") return "Codex weekly limit";
+  return entry.title;
+}
+
+// Local Codex polling cadence: at most one attempt per minute, with a capped exponential backoff after
+// failures (1m, 2m, 4m, then 5m) that resets on success. State is plain data so the bun check can drive it.
+export const CODEX_INTERVAL = 60000;
+export const CODEX_BACKOFF_MAX = 300000;
+
+export function codexDue(state, now) {
+  const lastAttempt = Number(state?.lastAttempt) || 0;
+  const nextAt = Number(state?.nextAt) || 0;
+  return now >= Math.max(lastAttempt > 0 ? lastAttempt + CODEX_INTERVAL : 0, nextAt);
+}
+
+export function codexAttempt(state, now) {
+  return {
+    windows: state?.windows ?? {},
+    failures: state?.failures ?? 0,
+    nextAt: state?.nextAt ?? 0,
+    lastAttempt: now,
+  };
+}
+
+export function codexBackoff(failures) {
+  if (!(failures > 0)) return 0;
+  return Math.min(CODEX_INTERVAL * 2 ** (failures - 1), CODEX_BACKOFF_MAX);
+}
+
+export function codexSuccess(state, windows) {
+  return {
+    windows,
+    failures: 0,
+    nextAt: 0,
+    lastAttempt: state?.lastAttempt ?? 0,
+  };
+}
+
+export function codexFailure(state, now) {
+  const failures = (state?.failures ?? 0) + 1;
+  return {
+    windows: state?.windows ?? {},
+    failures,
+    nextAt: now + codexBackoff(failures),
+    lastAttempt: state?.lastAttempt ?? 0,
+  };
 }
 
 // Whether `a` is the fresher report, `b` being the one it is compared against (absent means any entry wins). The
