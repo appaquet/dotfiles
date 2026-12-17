@@ -28,8 +28,8 @@
         securityAuditSource = pkgs.fetchFromGitHub {
           owner = "cloudflare";
           repo = "security-audit-skill";
-          rev = "b76cf16b6b6b9d386f37ca15dbc8b4d292c9a7f6";
-          hash = "sha256-409Z9IiM3TU9BgboocNYYR/ggnQd/+BV2iziSnpGSUM=";
+          rev = "0f8d276b99c3d6ad50bd37c919d8ee76f92c5ba9";
+          hash = "sha256-FENAl+tb91czTWeCZLfFTG9d2AQuOQp8zDvEZs5VdVs=";
           postFetch = ''
             cp "$out/LICENSE" "$out/skills/security-audit/LICENSE"
           '';
