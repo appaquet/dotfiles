@@ -29,7 +29,7 @@
           owner = "cloudflare";
           repo = "security-audit-skill";
           rev = "0f8d276b99c3d6ad50bd37c919d8ee76f92c5ba9";
-          hash = "sha256-8Yb/+bbFfbwg5OQdQAMkIwhsqme8i1/58flnPYahq/s=";
+          hash = "sha256-FENAl+tb91czTWeCZLfFTG9d2AQuOQp8zDvEZs5VdVs=";
           postFetch = ''
             cp "$out/LICENSE" "$out/skills/security-audit/LICENSE"
           '';
