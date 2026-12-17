@@ -68,9 +68,11 @@ jobs:
             5. `HOST=deskapp ./x nixos build --cores 0 --max-jobs 1` exits 0
 
             Publish per `.github/prompts/agent-publish-contract.md` on `nix/fetch-bump` against `master`,
-            with title `chore(nix): bump fetchFromGitHub pins`. Use the owner token for pushes and
-            existing PR edits. Open new PRs with `PR_CREATE_TOKEN` as the Actions bot and request
-            review from `appaquet`. If that fails, report it; don't open the PR as the owner.
+            with title `chore(nix): bump fetchFromGitHub pins`. Use the owner token for pushes, new PRs and
+            existing PR edits. GitHub cannot request review from a PR's own author, so after creating a new
+            PR post a short mention comment on it with the Actions bot token:
+            `GH_TOKEN="$PR_CREATE_TOKEN" gh pr comment <pr> --body "@appaquet <one-line summary>"`. Existing
+            PR updates need no comment.
 
             The body must carry the skill's audit table (fetch, current, proposed, latest-rev date,
             status, change summary), the verification ladder commands, the apply step, and a note that

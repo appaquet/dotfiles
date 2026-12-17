@@ -12,8 +12,12 @@ The agent workflows (`pi-bump`, `nix-bump`, `pi-dotfiles`) are siblings: each ch
 maintains the workflows, not the agent that runs them. Check the siblings together: a change that fixes one
 workflow usually applies to the others, and a change to the shared action or the contract must be reviewed against
 every consuming workflow in the same change.
-Only the agent workflows pass `GH_PAT` to `actions/checkout` so the agent can push as the repo owner. See the
-publish contract for PR authorship. Other jobs rely on the default token; push-check is read-only.
+Only the agent workflows pass `GH_PAT` to `actions/checkout` so the agent can push as the repo owner. PRs are
+also opened and updated with the owner token, never the Actions bot's `GITHUB_TOKEN`: `pull_request` runs for
+PRs created with `GITHUB_TOKEN` wait for maintainer approval, while owner-authored PRs run checks automatically.
+Because GitHub cannot request review from a PR's own author, the bump workflows post an `@appaquet` mention
+comment on new PRs with the Actions bot token (`PR_CREATE_TOKEN`). See the publish contract for PR authorship.
+Other jobs rely on the default token; push-check is read-only.
 
 Action references use version tags (`actions/checkout@v7.0.1`); `.github/workflows/actions.lock` records the exact
 commit behind each tag, so a moved tag changes nothing until someone relocks. Local actions are referenced as

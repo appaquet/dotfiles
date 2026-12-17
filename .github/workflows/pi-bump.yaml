@@ -55,9 +55,11 @@ jobs:
             exit 0 and the skill's packages eval must list the new pin specs.
 
             Publish per `.github/prompts/agent-publish-contract.md` on `pi/plugin-bump` against `master`,
-            with title `chore(pi): bump plugin pins`. Use the owner token for pushes and
-            existing PR edits. Open new PRs with `PR_CREATE_TOKEN` as the Actions bot and request
-            review from `appaquet`. If that fails, report it; don't open the PR as the owner.
+            with title `chore(pi): bump plugin pins`. Use the owner token for pushes, new PRs and existing
+            PR edits. GitHub cannot request review from a PR's own author, so after creating a new PR post
+            a short mention comment on it with the Actions bot token:
+            `GH_TOKEN="$PR_CREATE_TOKEN" gh pr comment <pr> --body "@appaquet <one-line summary>"`. Existing
+            PR updates need no comment.
 
             The body must list old/new versions with publish dates, risk notes from the release notes,
             the verification commands, the apply step, and a note that a `@pi-dotfiles ...` comment on
