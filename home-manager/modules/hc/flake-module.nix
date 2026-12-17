@@ -10,6 +10,7 @@
         inherit pkgs;
         inherit (inputs'.llm-agents.packages) herdr-app;
       };
+      checks.herdr-codex-usage-unit = import ./checks/herdr-codex-usage-unit.nix { inherit pkgs; };
       checks.hc-space-url-hook = import ./checks/hc-space-url-hook.nix { inherit pkgs; };
       checks.port-forward-unit = import ./checks/port-forward-unit.nix { inherit pkgs; };
       checks.show-me-unit = import ./checks/show-me-unit.nix { inherit pkgs; };
