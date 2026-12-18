@@ -8,7 +8,7 @@
  * mutates the host document.
  */
 
-import type { CommentSource, CommentTarget, JudgedComment, NewReviewComment, ReviewComment } from "../../shared/comments.ts";
+import type { CommentIdentity, CommentSource, CommentTarget, JudgedComment, NewReviewComment, ReviewComment } from "../../shared/comments.ts";
 import { formatHandback, formatLineRange } from "../../shared/handback.ts";
 import { isOutdated } from "../../shared/outdated.ts";
 import { requireElement } from "../dom.ts";
@@ -42,7 +42,7 @@ export type FeedbackOptions = {
   /**
    * `artifact` (default): comments belong to the page at `artifact` and the drawer lists
    * only those. `doc`: comments belong to the file each target names and the drawer lists
-   * the whole review, as the reader does.
+   * the whole review by default, as the reader does.
    */
   sourceKind?: CommentSource["kind"];
   /** Root-relative path an artifact's comments are stored under; defaults to the page path. */
@@ -58,6 +58,9 @@ export type FeedbackController = ReturnType<typeof mountFeedback>;
 
 /** The drawer's sections: open comments, open ones whose quote is gone, and resolved ones. */
 export type CommentGroups = { open: ReviewComment[]; outdated: ReviewComment[]; resolved: ReviewComment[] };
+
+/** Which file records the drawer shows. A reader without a loaded file has no current-file records. */
+type CommentScope = { kind: "all" } | { kind: "current"; source: CommentSource | null } | { kind: "artifact"; path: string };
 
 /** A registered target with its defaults filled in. */
 type ResolvedTarget = {
@@ -99,15 +102,20 @@ const TEMPLATE = `
       <button class="smfb-btn smfb-primary" type="button" data-act="popsave">Save</button>
     </div>
   </div>
-  <aside class="smfb-drawer" role="dialog" aria-modal="false" aria-hidden="true">
+  <aside class="smfb-drawer" role="dialog" aria-modal="false" aria-hidden="true" inert>
     <header>
       <h2 class="smfb-drawer-title"></h2>
       <button class="smfb-btn" type="button" data-act="filecomment" hidden>Comment on file</button>
       <button class="smfb-btn" type="button" data-act="closedrawer">Close</button>
     </header>
+    <div class="smfb-scope" role="group" aria-label="Comment scope" hidden>
+      <button class="smfb-btn" type="button" data-act="scope-current" aria-pressed="false">Current file</button>
+      <button class="smfb-btn smfb-primary" type="button" data-act="scope-all" aria-pressed="true">All files</button>
+    </div>
     <div class="smfb-list"></div>
     <footer class="smfb-footer">
       <button class="smfb-btn smfb-primary" type="button" data-act="copyall">Copy open</button>
+      <button class="smfb-btn" type="button" data-act="clear">Clear…</button>
       <span class="smfb-status" role="status"></span>
     </footer>
   </aside>
@@ -116,6 +124,14 @@ const TEMPLATE = `
     <textarea class="smfb-input smfb-copy" readonly aria-label="Comments to copy"></textarea>
     <div class="smfb-row">
       <button class="smfb-btn" type="button" data-act="copydlgclose">Close</button>
+    </div>
+  </dialog>
+  <dialog class="smfb-dialog smfb-confirm" data-smfb-ui aria-label="Clear comments?">
+    <h2 class="smfb-confirm-title">Clear comments?</h2>
+    <p class="smfb-dialog-text smfb-confirm-text"></p>
+    <div class="smfb-row">
+      <button class="smfb-btn" type="button" data-act="clear-cancel" autofocus>Cancel</button>
+      <button class="smfb-btn smfb-danger" type="button" data-act="clear-confirm">Delete comments</button>
     </div>
   </dialog>
 `;
@@ -144,6 +160,8 @@ export function mountFeedback(options: FeedbackOptions = {}) {
   let comments: JudgedComment[] = [];
   let loadError: string | null = null;
   let loaded = false;
+  let refreshing = false;
+  let refreshVersion = 0;
   let pending: Pending | null = null;
   let saving = false;
   let selectionTimer: ReturnType<typeof setTimeout> | undefined;
@@ -152,6 +170,9 @@ export function mountFeedback(options: FeedbackOptions = {}) {
   let itemForm: ItemForm | null = null;
   let resolvedOpen = false;
   let fileSource: CommentSource | null = null;
+  let currentFileOnly = false;
+  let clearSnapshot: CommentIdentity[] | null = null;
+  let clearing = false;
   let lastFocused: Element | null = null;
   const controller = new AbortController();
   const listen = <K extends keyof GlobalEventHandlersEventMap>(
@@ -188,11 +209,20 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     dialog: requireElement<HTMLDialogElement>(wrapper, ".smfb-dialog"),
     copyAll: requireElement<HTMLButtonElement>(wrapper, '[data-act="copyall"]'),
     fileComment: requireElement<HTMLButtonElement>(wrapper, '[data-act="filecomment"]'),
+    scope: requireElement(wrapper, ".smfb-scope"),
+    scopeCurrent: requireElement<HTMLButtonElement>(wrapper, '[data-act="scope-current"]'),
+    scopeAll: requireElement<HTMLButtonElement>(wrapper, '[data-act="scope-all"]'),
+    clear: requireElement<HTMLButtonElement>(wrapper, '[data-act="clear"]'),
+    clearDialog: requireElement<HTMLDialogElement>(wrapper, ".smfb-confirm"),
+    clearText: requireElement(wrapper, ".smfb-confirm-text"),
   };
 
   els.drawer.id = `${instanceId}-drawer`;
   els.input.id = `${instanceId}-input`;
   els.copy.id = `${instanceId}-copy`;
+  els.clearText.id = `${instanceId}-clear-description`;
+  els.clearDialog.setAttribute("aria-describedby", els.clearText.id);
+  els.scope.hidden = sourceKind !== "doc";
   els.launcherLabel.textContent = title;
   els.drawerTitle.textContent = title;
   els.launcher.setAttribute("aria-controls", els.drawer.id);
@@ -261,12 +291,14 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     showAddButton(anchorRect);
   }
 
-  /** The file the drawer's "Comment on file" action comments on; null hides the action. */
+  /** The file used for the current-file filter and the whole-file comment action. Null means there is no active file. */
   function setFileSource(source: CommentSource | null) {
+    if (source?.kind !== fileSource?.kind || source?.path !== fileSource?.path) cancelClear();
     fileSource = source;
     els.fileComment.hidden = source === null;
     // A file edited on disk gets its new verdict when its view is shown.
     if (source !== null) void refresh();
+    renderFeedback();
   }
 
   /** Drop an offer that is not being written yet, such as when the host clears its line pick. */
@@ -279,6 +311,7 @@ export function mountFeedback(options: FeedbackOptions = {}) {
   function openDrawer() {
     els.drawer.classList.add("smfb-open");
     els.drawer.setAttribute("aria-hidden", "false");
+    els.drawer.inert = false;
     els.launcher.setAttribute("aria-expanded", "true");
     requireElement(els.drawer, '[data-act="closedrawer"]').focus();
     // The agent may have resolved comments meanwhile.
@@ -287,7 +320,9 @@ export function mountFeedback(options: FeedbackOptions = {}) {
 
   function closeDrawer() {
     if (!els.drawer.classList.contains("smfb-open")) return;
+    cancelClear();
     els.drawer.classList.remove("smfb-open");
+    els.drawer.inert = true;
     els.drawer.setAttribute("aria-hidden", "true");
     els.launcher.setAttribute("aria-expanded", "false");
     els.launcher.focus();
@@ -295,13 +330,20 @@ export function mountFeedback(options: FeedbackOptions = {}) {
 
   /** Read the comments again from the server. */
   async function refresh() {
+    const version = ++refreshVersion;
+    refreshing = true;
+    els.clear.disabled = true;
     try {
-      comments = await backend.list();
+      const listed = await backend.list();
+      if (version !== refreshVersion) return;
+      comments = listed;
       loadError = null;
       loaded = true;
     } catch (error) {
+      if (version !== refreshVersion) return;
       loadError = errorText(error);
     }
+    refreshing = false;
     recheckAnchors();
     renderFeedback();
   }
@@ -389,9 +431,13 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     return section.element ? isOutdated(comment, section.element.textContent ?? "") : null;
   }
 
+  function drawerScope(): CommentScope {
+    if (sourceKind === "artifact") return { kind: "artifact", path: artifact };
+    return currentFileOnly ? { kind: "current", source: fileSource } : { kind: "all" };
+  }
+
   function visibleComments(): ReviewComment[] {
-    if (sourceKind === "doc") return comments;
-    return comments.filter((comment) => comment.source.kind === "artifact" && comment.source.path === artifact);
+    return commentsInScope(comments, drawerScope());
   }
 
   function outdatedIds(): Set<string> {
@@ -612,18 +658,77 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     renderFeedback();
   }
 
-  function showStatus(message: string, { error = false } = {}) {
+  function showStatus(message: string, { error = false, persistent = false } = {}) {
     clearTimeout(statusTimer);
     els.status.textContent = message;
     els.status.classList.toggle("smfb-status-error", error);
     // Errors stay until the next message, so AP can read them.
-    if (!message || error) return;
+    if (!message || error || persistent) return;
     statusTimer = setTimeout(() => {
       els.status.textContent = "";
     }, STATUS_CLEAR_MS);
   }
 
+  function setScope(currentOnly: boolean) {
+    if (sourceKind !== "doc" || currentFileOnly === currentOnly || (currentOnly && !fileSource)) return;
+    cancelClear();
+    currentFileOnly = currentOnly;
+    renderFeedback();
+  }
+
+  function askToClear() {
+    if (els.clear.disabled || els.clearDialog.open || els.dialog.open) return;
+    const scope = drawerScope();
+    const snapshot = visibleComments().map(({ id, createdAt }) => ({ id, createdAt }));
+    if (snapshot.length === 0) return;
+
+    let where: string;
+    if (scope.kind === "all") where = "across all files";
+    else if (scope.kind === "artifact") where = `from this artifact (${scope.path})`;
+    else if (scope.source) where = `from the current file (${pagePath(scope.source.path)})`;
+    else return;
+
+    const count = snapshot.length;
+    els.clearText.textContent = `Permanently delete ${count} ${count === 1 ? "comment" : "comments"} ${where}? This includes resolved and outdated comments.`;
+    clearSnapshot = snapshot;
+    els.clearDialog.showModal();
+  }
+
+  function cancelClear() {
+    clearSnapshot = null;
+    if (els.clearDialog.open) els.clearDialog.close();
+  }
+
+  async function clearConfirmed() {
+    if (!els.clearDialog.open || !clearSnapshot || clearing) return;
+    const snapshot = clearSnapshot;
+    cancelClear();
+    clearing = true;
+    els.clear.disabled = true;
+    requireElement<HTMLElement>(els.drawer, '[data-act="closedrawer"]').focus();
+    showStatus("Deleting comments…", { persistent: true });
+
+    try {
+      const deleted = await backend.clear(snapshot);
+      const confirmed = new Map(snapshot.map(({ id, createdAt }) => [id, createdAt]));
+      comments = comments.filter(({ id, createdAt }) => {
+        if (confirmed.get(id) !== createdAt) return true;
+        outdated.delete(id);
+        return false;
+      });
+      renderFeedback();
+      showStatus(deleted === 0 ? "The selected comments were already gone." : `Deleted ${deleted} ${deleted === 1 ? "comment" : "comments"}.`);
+    } catch (error) {
+      showStatus(`Could not confirm deletion: ${errorText(error)}`, { error: true });
+    }
+    // A lost reply may still have saved the change, and another tab may have added comments.
+    await refresh();
+    clearing = false;
+    renderFeedback();
+  }
+
   async function copyAll() {
+    if (els.copyAll.disabled) return;
     const open = visibleComments().filter((comment) => comment.status === "open");
     if (open.length === 0) return;
     const text = formatHandback(open, { outdatedIds: outdatedIds() });
@@ -634,6 +739,7 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     } catch {
       // The clipboard API needs a secure origin; plain internal HTTP does not provide one.
     }
+    if (els.clearDialog.open || els.dialog.open || !els.drawer.classList.contains("smfb-open")) return;
     els.copy.value = text;
     els.dialog.showModal();
     els.copy.focus();
@@ -656,15 +762,28 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     // A form whose comment is gone (deleted, or removed by a refresh) has nothing left to save.
     if (itemForm && !comments.some((comment) => comment.id === itemForm?.id)) itemForm = null;
     const formFocused = document.activeElement?.closest?.(".smfb-item-edit, .smfb-item-note") ?? null;
-    const groups = groupComments(visibleComments(), outdatedIds());
+    const visible = visibleComments();
+    const groups = groupComments(visible, outdatedIds());
     const openCount = groups.open.length + groups.outdated.length;
-    els.badge.textContent = String(openCount);
-    els.copyAll.disabled = openCount === 0;
+    // The launcher still reports the whole review (or the standalone artifact), even when the drawer is filtered.
+    const badgeCount = (sourceKind === "doc" ? comments : visible).filter((comment) => comment.status === "open").length;
+    els.badge.textContent = String(badgeCount);
+    els.copyAll.disabled = openCount === 0 || loadError !== null;
+    els.clear.disabled = visible.length === 0 || !loaded || loadError !== null || refreshing || clearing;
+    els.scopeCurrent.disabled = fileSource === null;
+    els.scopeCurrent.setAttribute("aria-pressed", String(currentFileOnly));
+    els.scopeCurrent.classList.toggle("smfb-primary", currentFileOnly);
+    els.scopeAll.setAttribute("aria-pressed", String(!currentFileOnly));
+    els.scopeAll.classList.toggle("smfb-primary", !currentFileOnly);
     els.list.replaceChildren();
 
     if (loadError) els.list.append(paragraph("smfb-empty smfb-load-error", `Comments could not be loaded: ${loadError} Close and reopen to retry.`));
+    else if (currentFileOnly && !fileSource) els.list.append(paragraph("smfb-empty", "No file is open."));
     else if (!loaded) els.list.append(paragraph("smfb-empty", "Loading comments…"));
-    else if (visibleComments().length === 0) els.list.append(paragraph("smfb-empty", "No comments yet. Select text, then press Comment."));
+    else if (visible.length === 0) {
+      const message = currentFileOnly ? "No comments on this file." : "No comments yet. Select text, then press Comment.";
+      els.list.append(paragraph("smfb-empty", message));
+    }
 
     if (groups.open.length > 0) els.list.append(renderGroup("Open", groups.open, itemForm));
     if (groups.outdated.length > 0) {
@@ -676,7 +795,7 @@ export function mountFeedback(options: FeedbackOptions = {}) {
 
     // Rebuilding the list replaced the focused form; the new one takes the focus back.
     if (formFocused) focusEnd(els.list.querySelector<HTMLInputElement | HTMLTextAreaElement>(".smfb-item-edit, .smfb-item-note"));
-    if (onCountChange) onCountChange(openCount);
+    if (onCountChange) onCountChange(badgeCount);
   }
 
   // --- wiring ---
@@ -704,6 +823,11 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     if (action === "popsave") void savePopover();
     if (action === "copydlgclose") els.dialog.close();
     if (action === "copyall") void copyAll();
+    if (action === "scope-current") setScope(true);
+    if (action === "scope-all") setScope(false);
+    if (action === "clear") askToClear();
+    if (action === "clear-cancel") cancelClear();
+    if (action === "clear-confirm") void clearConfirmed();
     // Item actions sit inside an item, which carries the comment id.
     if (action === "edit") startEditing(id);
     if (action === "resolve") startResolving(id);
@@ -757,8 +881,13 @@ export function mountFeedback(options: FeedbackOptions = {}) {
       requireElement<HTMLButtonElement>(field.closest(".smfb-item")!, '[data-act="saveedit"]').disabled = field.value.trim() === "";
     }
   });
+  listen(els.clearDialog, "cancel", (event) => {
+    event.preventDefault();
+    cancelClear();
+  });
   listen(document, "keydown", (event) => {
     if (event.key !== "Escape") return;
+    if (els.clearDialog.open || els.dialog.open) return;
     if (els.popover.contains(document.activeElement)) return;
     if (document.activeElement?.closest?.(".smfb-item-edit, .smfb-item-note")) return;
     dismissOffer();
@@ -831,6 +960,20 @@ export function groupComments(comments: ReviewComment[], outdatedIds: ReadonlySe
   return groups;
 }
 
+/** Keep comments for the selected drawer scope in their stored order. */
+export function commentsInScope<T extends ReviewComment>(comments: T[], scope: CommentScope): T[] {
+  if (scope.kind === "all") return comments;
+  if (scope.kind === "artifact") {
+    return comments.filter(({ source }) => source.kind === "artifact" && source.path === scope.path);
+  }
+  if (!scope.source) return [];
+
+  // Reader records use the URL path; standalone artifact records use the decoded file path.
+  const { path } = scope.source;
+  const artifactPath = pagePath(path);
+  return comments.filter(({ source }) => source.path === (source.kind === "artifact" ? artifactPath : path));
+}
+
 /**
  * The lines a selected passage covers, from the lines of its two endpoints. Line
  * breaks the selection only grazes (a drag ending at the start of the next line)
@@ -852,9 +995,8 @@ export function placeLabel(comment: Pick<ReviewComment, "source" | "target">): s
   return target.label && target.label !== name ? `${name} · ${target.label}` : name;
 }
 
-/** Root-relative path of the current page, which identifies an artifact's comments. */
-export function pagePath(): string {
-  let path = window.location.pathname;
+/** Decode a URL path to its root-relative file path. By default this identifies the current artifact. */
+export function pagePath(path = window.location.pathname): string {
   try {
     path = decodeURIComponent(path);
   } catch {

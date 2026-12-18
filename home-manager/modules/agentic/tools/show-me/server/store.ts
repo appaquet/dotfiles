@@ -18,6 +18,7 @@ import {
   COMMENT_FILE_NAME,
   COMMENT_FILE_VERSION,
   type CommentEdit,
+  type CommentIdentity,
   type CommentFile,
   SOURCE_KINDS,
   TARGET_KINDS,
@@ -136,6 +137,34 @@ export function deleteComment(root: string, id: string): Promise<ReviewComment> 
   return modify(root, (comments) => {
     const [removed] = comments.splice(indexOfComment(comments, id), 1);
     return removed;
+  });
+}
+
+/**
+ * Delete only the confirmed comment identities in one write. Already removed or
+ * replaced comments are skipped, so a stale confirmation cannot remove new ones.
+ */
+export function clearComments(root: string, targets: unknown): Promise<number> {
+  if (!Array.isArray(targets) || targets.length === 0) {
+    throw new StoreError("invalid", "Clear needs a non-empty `targets` list.");
+  }
+
+  const confirmed = new Map<string, string>();
+  for (const target of targets as (Partial<CommentIdentity> | null)[]) {
+    if (typeof target?.id !== "string" || !target.id || typeof target.createdAt !== "string" || confirmed.has(target.id)) {
+      throw new StoreError("invalid", "Each clear target needs a unique `id` and a text `createdAt`.");
+    }
+    confirmed.set(target.id, target.createdAt);
+  }
+
+  return modify(root, (comments) => {
+    let kept = 0;
+    for (const comment of comments) {
+      if (confirmed.get(comment.id) !== comment.createdAt) comments[kept++] = comment;
+    }
+    const deleted = comments.length - kept;
+    comments.length = kept;
+    return deleted;
   });
 }
 

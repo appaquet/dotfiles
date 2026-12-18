@@ -72,6 +72,14 @@ describe("server backend", () => {
     expect(calls).toEqual([{ url: "/_show-me/api/comments/c_1a2b3c", method: "DELETE", contentType: null, body: null }]);
   });
 
+  test("clears a fixed list of comment identities with one JSON request", async () => {
+    const { calls, backend } = fakeServer(() => Response.json({ deleted: 1 }));
+    const targets = [{ id: stored.id, createdAt: stored.createdAt }];
+
+    expect(await backend.clear(targets)).toBe(1);
+    expect(calls).toEqual([{ url: "/_show-me/api/comments/clear", method: "POST", contentType: "application/json", body: { targets } }]);
+  });
+
   test("rejects with the server's own message", async () => {
     const { backend } = fakeServer(() => new Response("No comment with id \"c_000000\". List comments to see the current ids.\n", { status: 404 }));
 

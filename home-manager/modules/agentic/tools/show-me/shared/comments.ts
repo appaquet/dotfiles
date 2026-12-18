@@ -49,6 +49,9 @@ export type ReviewComment = {
  */
 export type JudgedComment = ReviewComment & { outdated: boolean | null };
 
+/** The comment identity captured before a bulk clear is confirmed. */
+export type CommentIdentity = Pick<ReviewComment, "id" | "createdAt">;
+
 /** What a new comment carries; the store adds id, time, status and resolution. */
 export type NewReviewComment = Pick<ReviewComment, "source" | "target" | "quote" | "prefix" | "suffix" | "body">;
 

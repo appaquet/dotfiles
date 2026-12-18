@@ -218,7 +218,7 @@
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(26rem, 100vw);
+  width: min(26rem, 100%);
   display: flex;
   flex-direction: column;
   background: var(--smfb-surface);
@@ -243,6 +243,12 @@
   margin: 0;
   font-size: 1rem;
   flex: 1;
+}
+
+.smfb-scope:not([hidden]) {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.6rem 0.9rem 0;
 }
 
 .smfb-list {
@@ -359,6 +365,31 @@ summary.smfb-group-title {
   border-radius: 0.6rem;
 }
 
+.smfb-confirm {
+  max-width: 26rem;
+}
+
+.smfb-confirm-title {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+
+.smfb-confirm .smfb-dialog-text {
+  overflow-wrap: anywhere;
+}
+
+.smfb-confirm .smfb-row {
+  justify-content: flex-end;
+}
+
+.smfb-btn.smfb-danger {
+  color: var(--smfb-danger);
+}
+
+.smfb-btn.smfb-danger:hover {
+  border-color: var(--smfb-danger);
+}
+
 .smfb-dialog-text {
   margin: 0 0 0.6rem;
   color: var(--smfb-muted);
@@ -394,6 +425,8 @@ summary.smfb-group-title {
 
 .smfb-status {
   align-self: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--smfb-accent);
   font-size: 0.8rem;
 }

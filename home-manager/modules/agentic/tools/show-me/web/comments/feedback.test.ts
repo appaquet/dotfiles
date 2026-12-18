@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { ReviewComment } from "../../shared/comments.ts";
-import { groupComments, isExcludedNode, placeLabel, resolveTarget, selectedLines } from "./feedback.ts";
+import { commentsInScope, groupComments, isExcludedNode, placeLabel, resolveTarget, selectedLines } from "./feedback.ts";
 
 // Minimal stand-ins for the DOM nodes the model inspects: an element's parent
 // chain, its tag name, and its data attributes are all the resolution needs.
@@ -142,6 +142,26 @@ describe("drawer groups", () => {
 
   test("are empty without comments", () => {
     expect(groupComments([], new Set())).toEqual({ open: [], outdated: [], resolved: [] });
+  });
+});
+
+describe("drawer scope", () => {
+  const current = comment({ id: "c_1", source: { kind: "doc", path: "docs/plan%20draft.html" } });
+  const resolved = comment({ id: "c_2", source: current.source, status: "resolved", resolution: { note: "Done", at: current.createdAt } });
+  const artifact = comment({ id: "c_3", source: { kind: "artifact", path: "docs/plan draft.html" } });
+  const other = comment({ id: "c_4", source: { kind: "doc", path: "other/plan%20draft.html" } });
+  const all = [current, resolved, artifact, other];
+
+  test("includes every state in all files and only the matching file in current file", () => {
+    expect(commentsInScope(all, { kind: "all" })).toEqual(all);
+    expect(commentsInScope(all, { kind: "current", source: current.source })).toEqual([current, resolved, artifact]);
+    expect(commentsInScope(all, { kind: "current", source: other.source })).toEqual([other]);
+    expect(commentsInScope(all, { kind: "current", source: null })).toEqual([]);
+  });
+
+  test("keeps standalone comments separate from reader comments, even for the same file", () => {
+    const samePath = comment({ id: "c_5", source: { kind: "doc", path: artifact.source.path } });
+    expect(commentsInScope([...all, samePath], { kind: "artifact", path: artifact.source.path })).toEqual([artifact]);
   });
 });
 

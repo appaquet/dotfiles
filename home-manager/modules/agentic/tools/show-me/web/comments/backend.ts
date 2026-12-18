@@ -5,7 +5,7 @@
  * The feedback component takes a `CommentBackend`, so tests can pass a fake.
  */
 
-import type { JudgedComment, NewReviewComment } from "../../shared/comments.ts";
+import type { CommentIdentity, JudgedComment, NewReviewComment } from "../../shared/comments.ts";
 
 /** Path of the comment API on the show-me server. */
 export const COMMENTS_ENDPOINT = "/_show-me/api/comments";
@@ -16,6 +16,7 @@ export type CommentBackend = {
   create(comment: NewReviewComment): Promise<JudgedComment>;
   update(id: string, change: CommentChange): Promise<JudgedComment>;
   remove(id: string): Promise<void>;
+  clear(targets: CommentIdentity[]): Promise<number>;
 };
 
 /** One change to a stored comment: new text, resolution with a note, or reopening. */
@@ -58,6 +59,14 @@ export function serverBackend(endpoint = COMMENTS_ENDPOINT, request: FetchLike =
     },
     async update(id, change) {
       return (await send(itemUrl(id), json("PATCH", change))) as JudgedComment;
+    },
+    async clear(targets) {
+      const body = (await send(`${endpoint}/clear`, json("POST", { targets }))) as { deleted?: unknown } | null;
+      const deleted = body?.deleted;
+      if (typeof deleted !== "number" || !Number.isInteger(deleted) || deleted < 0 || deleted > targets.length) {
+        throw new Error("The server sent an unreadable deletion result.");
+      }
+      return deleted;
     },
     async remove(id) {
       await send(itemUrl(id), { method: "DELETE" });

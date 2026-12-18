@@ -17,6 +17,7 @@ import {
   StoreError,
   type StoreErrorCode,
   addComment,
+  clearComments,
   deleteComment,
   loadComments,
   updateComment,
@@ -147,10 +148,10 @@ async function handleReserved(
 }
 
 /**
- * Comment API under `/_show-me/api/comments`: GET lists, POST creates, PATCH `/<id>` edits the
- * body or the status, DELETE `/<id>` removes. Comments come back with their `outdated`
- * verdict, computed per request. Bodies are JSON; writes need a same-origin
- * `Origin` header and a JSON content type, so a page of another origin cannot change comments.
+ * Comment API under `/_show-me/api/comments`: GET lists, POST creates, PATCH `/<id>` edits,
+ * DELETE `/<id>` removes one, and POST `/clear` removes a confirmed list. Comment records
+ * come back with their per-request `outdated` verdict. Writes need a same-origin
+ * `Origin` header; writes with bodies also need a JSON content type.
  */
 async function handleApi(request: Request, name: string, root: string): Promise<Response> {
   const match = /^api\/comments(?:\/([^/]+))?$/.exec(name);
@@ -158,7 +159,8 @@ async function handleApi(request: Request, name: string, root: string): Promise<
 
   const id = match[1];
   const method = request.method;
-  const allowed = id ? ["PATCH", "DELETE"] : ["GET", "HEAD", "POST"];
+  const clear = id === "clear";
+  const allowed = clear ? ["POST"] : id ? ["PATCH", "DELETE"] : ["GET", "HEAD", "POST"];
   if (!allowed.includes(method)) {
     return textResponse("Method not allowed\n", 405, { Allow: allowed.join(", ") });
   }
@@ -174,6 +176,7 @@ async function handleApi(request: Request, name: string, root: string): Promise<
 
     const body = await readJsonObject(request);
     if (body === null) return textResponse("Bad request: expected a JSON object\n", 400);
+    if (clear) return jsonResponse({ deleted: await clearComments(root, body.targets) });
     if (!id) return jsonResponse(await judgeOne(root, await addComment(root, body as NewReviewComment)), 201);
     return jsonResponse(await judgeOne(root, await updateComment(root, id, body)));
   } catch (error) {

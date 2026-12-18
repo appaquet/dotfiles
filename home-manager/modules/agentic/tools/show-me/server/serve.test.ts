@@ -910,6 +910,49 @@ describe("comment API", () => {
     expect(await (await server.get(COMMENTS)).json()).toEqual({ v: 2, comments: [] });
   });
 
+  test("clears only the confirmed snapshot, including outdated and resolved records, across server instances", async () => {
+    const root = await makeRoot(BASE_LAYOUT);
+    const server = await start(root);
+    const create = async (input: NewReviewComment) => (await (await write(server, "POST", COMMENTS, input)).json()) as JudgedComment;
+    const open = await create(NEW_COMMENT);
+    const outdated = await create({ ...NEW_COMMENT, quote: "A quote that is gone." });
+    const resolved = await create(NEW_COMMENT);
+    const resolution = await write(server, "PATCH", `${COMMENTS}/${resolved.id}`, { status: "resolved" });
+    expect(resolution.status).toBe(200);
+    expect(outdated.outdated).toBe(true);
+    const other = await create({ ...NEW_COMMENT, source: { kind: "doc", path: "docs/guide.md" } });
+    const snapshot = [open, outdated, resolved].map(({ id, createdAt }) => ({ id, createdAt }));
+    const late = await create({ ...NEW_COMMENT, body: "Added after confirmation opened." });
+
+    const result = await write(server, "POST", `${COMMENTS}/clear`, { targets: snapshot });
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ deleted: 3 });
+    const second = await start(root);
+    expect(await (await second.get(COMMENTS)).json()).toEqual({ v: 2, comments: [other, late] });
+
+    const replay = await write(second, "POST", `${COMMENTS}/clear`, { targets: snapshot });
+    expect(await replay.json()).toEqual({ deleted: 0 });
+    expect(await (await second.get(COMMENTS)).json()).toEqual({ v: 2, comments: [other, late] });
+  });
+
+  test("rejects invalid clear requests before deleting and skips a reused id", async () => {
+    const root = await makeRoot(BASE_LAYOUT);
+    const server = await start(root);
+    const record = (await (await write(server, "POST", COMMENTS, NEW_COMMENT)).json()) as JudgedComment;
+    const url = `${COMMENTS}/clear`;
+    const target = { id: record.id, createdAt: record.createdAt };
+
+    expect((await write(server, "POST", url, { targets: [target, { id: record.id }] })).status).toBe(400);
+    expect((await write(server, "POST", url, { targets: [] })).status).toBe(400);
+    expect((await write(server, "POST", url, { targets: [target] }, { Origin: "http://another.example" })).status).toBe(403);
+    expect((await write(server, "POST", url, { targets: [target] }, { "Content-Type": "text/plain" })).status).toBe(403);
+
+    const obsolete = await write(server, "POST", url, { targets: [{ ...target, createdAt: "2026-01-01T00:00:00Z" }] });
+    expect(obsolete.status).toBe(200);
+    expect(await obsolete.json()).toEqual({ deleted: 0 });
+    expect(await (await server.get(COMMENTS)).json()).toEqual({ v: 2, comments: [record] });
+  });
+
   test("reports bad input and unknown ids with their status", async () => {
     const root = await makeRoot(BASE_LAYOUT);
     const server = await start(root);
