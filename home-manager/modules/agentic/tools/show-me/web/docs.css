@@ -99,6 +99,7 @@
 }
 
 .smd-view .smd-btn[aria-current="true"] {
+  z-index: 1;
   border-color: var(--smd-accent);
   background: rgba(45, 212, 191, 0.14);
   color: var(--smd-accent);
