@@ -219,6 +219,7 @@ usage: $0 home <command> [args]
   build (b)         Build home config
   switch (s)        Activate home config (or generation N)
   build-switch (bs) Build and switch
+  build-diff (bd)   Build and diff
   diff              Diff ./result with current
   tree              Show dependency tree
   generations       List generations
@@ -258,6 +259,7 @@ usage: $0 darwin <command> [args]
   build (b)         Build darwin config
   switch (s)        Switch darwin config
   build-switch (bs) Build and switch
+  build-diff (bd)   Build and diff
   diff              Diff ./result with current
   tree              Show dependency tree
 EOF
@@ -384,6 +386,7 @@ usage: $0 nixos <command> [args]
   boot              Add to boot (activate on reboot)
   switch (s)        Switch nixos config now
   build-switch (bs) Build and switch
+  build-diff (bd)   Build and diff
   sdimage           Build SD card image
   diff              Diff ./result with current
   tree              Show dependency tree
@@ -485,6 +488,23 @@ cmd_build_switch_all() {
   esac
 }
 
+cmd_build_diff_all() {
+  if [[ -z "$HOME_CONFIG" ]]; then
+    echo "No home configuration for HOST=${HOST}"
+    exit 1
+  fi
+  if [[ -z "$OS_TYPE" ]]; then
+    echo "No OS type for HOST=${HOST}"
+    exit 1
+  fi
+
+  "$0" home build-diff "$@"
+  case "$OS_TYPE" in
+  nixos) "$0" nixos build-diff "$@" ;;
+  darwin) "$0" darwin build-diff "$@" ;;
+  esac
+}
+
 cmd_copy() {
   if ! is_remote; then
     echo "HOST is the same as local machine. Aborting copy."
@@ -517,6 +537,7 @@ System Targets:
 Unified:
   build (b)         Build home + system for current host
   build-switch (bs) Build and switch all
+  build-diff (bd)   Build and diff home + system
   check (c)         Eval all configs for all hosts
   copy (cp)         Copy result to remote host
 
@@ -553,6 +574,10 @@ h | home)
   bs | build-switch)
     shift
     cmd_home_build "$@" && cmd_home_switch
+    ;;
+  bd | build-diff)
+    shift
+    cmd_home_build "$@" && cmd_home_diff
     ;;
   diff)
     shift
@@ -593,6 +618,10 @@ d | darwin)
     shift
     cmd_darwin_build "$@" && cmd_darwin_switch
     ;;
+  bd | build-diff)
+    shift
+    cmd_darwin_build "$@" && cmd_darwin_diff
+    ;;
   diff)
     shift
     cmd_darwin_diff
@@ -631,6 +660,10 @@ n | nixos)
   bb | build-boot)
     shift
     cmd_nixos_build "$@" && cmd_nixos_boot
+    ;;
+  bd | build-diff)
+    shift
+    cmd_nixos_build "$@" && cmd_nixos_diff
     ;;
   sdimage)
     shift
@@ -679,6 +712,10 @@ b | build)
 bs | build-switch)
   shift
   cmd_build_switch_all "$@"
+  ;;
+bd | build-diff)
+  shift
+  cmd_build_diff_all "$@"
   ;;
 cp | copy)
   shift
