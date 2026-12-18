@@ -6,7 +6,9 @@
       role = "rule";
       heading = "Interactive questions";
       content = ''
-        Use `${scope.harness.tools.askUserQuestion}`.
+        Use `${scope.harness.tools.askUserQuestion}` for nonvisual questions. For visual decisions, follow ${
+          scope.blocks."clarification-procedure".reference
+        } and collect the answer in the mock instead.
 
         Question `header` MUST be 12 characters or fewer, use `label` for explanation.
         Question `label` MUST be 50 characters or fewer.

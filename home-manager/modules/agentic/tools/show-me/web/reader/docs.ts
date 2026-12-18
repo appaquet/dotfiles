@@ -11,6 +11,7 @@ import { marked } from "marked";
 import { type CommentDraft, type FeedbackController, type FeedbackPlace, type FeedbackTarget, mountFeedback } from "../comments/feedback.ts";
 import { mountDiagrams } from "../diagrams/diagrams.ts";
 import { requireElement } from "../dom.ts";
+import { watchArtifactFrame } from "./frame.ts";
 import { type Panel, clampPanelWidth, loadPanelWidth, savePanelWidth } from "./width.ts";
 import { folderAncestors, loadOpenFolders, saveOpenFolders } from "./tree.ts";
 import {
@@ -190,7 +191,10 @@ async function start(): Promise<void> {
 
 // --- document loading ---
 
-async function showDocument(target: string, { push }: { push: boolean }): Promise<void> {
+async function showDocument(
+  target: string,
+  { push, onFrameLoad }: { push: boolean; onFrameLoad?: (frame: HTMLIFrameElement) => void },
+): Promise<void> {
   const url = new URL(target, location.href);
   const token = (reader.token += 1);
   reader.abort?.abort();
@@ -199,9 +203,9 @@ async function showDocument(target: string, { push }: { push: boolean }): Promis
   setState("loading", "Loading this file…");
   clearLinePick();
   reader.feedback?.setFileSource(null);
+  reader.feedback?.setTargets([]);
   els.doc.replaceChildren();
   delete els.doc.dataset.view;
-  delete els.doc.dataset.ownComments;
   els.outlineList.replaceChildren();
   els.outline.hidden = true;
   els.outlineToggle.hidden = true;
@@ -241,7 +245,7 @@ async function showDocument(target: string, { push }: { push: boolean }): Promis
 
   reader.feedback?.setFileSource({ kind: "doc", path: reader.currentPath });
   if (content.view !== "markdown") {
-    renderFile(content, url);
+    renderFile(content, url, abort.signal, onFrameLoad);
     reader.feedback?.setTargets(content.view === "text" ? [lineTarget()] : []);
     setState(null, "");
     if (content.view === "text") void highlightElement(requireElement(els.doc, ".smd-text"), languageForPath(url.pathname), { signal: abort.signal });
@@ -541,7 +545,12 @@ function highlightCodeBlocks(signal: AbortSignal): void {
 }
 
 /** Renders every non-Markdown viewer into the document area. */
-function renderFile(content: LoadedFile, url: URL): void {
+function renderFile(
+  content: LoadedFile,
+  url: URL,
+  signal: AbortSignal,
+  onFrameLoad?: (frame: HTMLIFrameElement) => void,
+): void {
   els.doc.dataset.view = content.view;
   const raw = rawHref(url.pathname);
 
@@ -549,11 +558,9 @@ function renderFile(content: LoadedFile, url: URL): void {
     const frame = document.createElement("iframe");
     frame.className = "smd-frame";
     frame.title = fileName(url.pathname);
-    if (content.view === "html") {
-      frame.addEventListener("load", () => {
-        watchFrameLinks(frame);
-        markOwnComments(frame);
-      });
+    if (content.view === "html" && reader.feedback) {
+      watchArtifactFrame(frame, url.pathname, reader.feedback, signal, interceptFrameLink);
+      if (onFrameLoad) frame.addEventListener("load", () => onFrameLoad(frame), { once: true, signal });
     }
     frame.src = raw + url.hash;
     els.doc.append(frame);
@@ -839,31 +846,16 @@ function interceptDocumentLink(event: MouseEvent): void {
   showDocument(url.pathname + url.search + url.hash, { push: true });
 }
 
-/**
- * Catches link clicks inside a framed HTML file on each of its loads, so a link
- * to another file opens it in the reader instead of inside the frame.
- */
-function watchFrameLinks(frame: HTMLIFrameElement): void {
-  let contentDocument: Document | null;
-  try {
-    contentDocument = frame.contentDocument;
-  } catch {
-    return;
-  }
-  if (!contentDocument) return;
-  const frameDocument = contentDocument;
+/** Keep local file links in the shell, while fragment links stay inside the artifact. */
+function interceptFrameLink(event: MouseEvent, frameDocument: Document): void {
+  if (!isPlainClick(event)) return;
 
-  frameDocument.addEventListener("click", (event) => {
-    if (!isPlainClick(event)) return;
+  const url = readerLink(event.target, frameDocument.baseURI);
+  if (!url) return;
+  if (url.hash !== "" && url.pathname === frameDocument.location.pathname) return;
 
-    const url = readerLink(event.target, frameDocument.location.href);
-    if (!url) return;
-    // Fragment links inside the framed page stay its own anchor navigation.
-    if (url.hash !== "" && url.pathname === frameDocument.location.pathname) return;
-
-    event.preventDefault();
-    showDocument(url.pathname + url.hash, { push: true });
-  });
+  event.preventDefault();
+  showDocument(url.pathname + url.search + url.hash, { push: true });
 }
 
 /**
@@ -883,17 +875,28 @@ function readerLink(target: EventTarget | null, base: string): URL | null {
   return url;
 }
 
-async function navigateToPlace({ sourceId, targetId, target }: FeedbackPlace): Promise<void> {
-  // Line numbers belong to the text view, which Markdown and HTML show as their source.
-  const search = target.kind === "lines" && hasSourceView(`/${sourceId}`) ? "?view=source" : "";
-  const fragment = targetId === "" ? "" : `#${targetId}`;
+async function navigateToPlace({ sourceId, sourceKind, targetId, target }: FeedbackPlace): Promise<void> {
+  // Artifact paths are decoded on disk; reader file and source-view paths are already URL encoded.
+  const path = sourceKind === "artifact" ? sourceId.split("/").map(encodeURIComponent).join("/") : sourceId;
+  const search = target.kind === "lines" && hasSourceView(`/${path}`) ? "?view=source" : "";
+  const fragment = targetId === "" ? "" : `#${encodeURIComponent(targetId)}`;
 
-  if (sourceId !== reader.currentPath || search !== reader.currentSearch) {
-    await showDocument(`/${sourceId}${search}${fragment}`, { push: true });
+  const shownTarget = sourceKind === "artifact" ? reader.feedback?.artifactElement(sourceId, targetId) : null;
+  if (shownTarget) {
+    shownTarget.scrollIntoView({ block: "start", behavior: reader.reducedMotion ? "auto" : "smooth" });
+  } else if (path !== reader.currentPath || search !== reader.currentSearch) {
+    await showDocument(`/${path}${search}${fragment}`, {
+      push: true,
+      onFrameLoad: sourceKind === "artifact" && targetId ? (frame) => {
+        // A loaded frame does not guarantee the artifact revealed the requested anchor.
+        const destination = frame.contentDocument?.getElementById(targetId);
+        if (destination?.getClientRects().length && reader.feedback?.isPersistent()) reader.feedback.closeDrawer();
+      } : undefined,
+    });
   } else if (targetId !== "") {
     findSection(targetId)?.scrollIntoView({ block: "start", behavior: reader.reducedMotion ? "auto" : "smooth" });
   }
-  if (target.kind === "lines" && sourceId === reader.currentPath) showLines(target.start, target.end);
+  if (target.kind === "lines" && path === reader.currentPath) showLines(target.start, target.end);
 }
 
 function findSection(targetId: string): HTMLElement | undefined {
@@ -1050,15 +1053,6 @@ function markLines(rows: HTMLElement[], start: number, end: number, className: s
 
 function rowText(row: Element): string {
   return (row.textContent ?? "").replace(/\n$/, "");
-}
-
-/** Notes that a framed page mounted its own comments, whose button replaces the reader's. */
-function markOwnComments(frame: HTMLIFrameElement): void {
-  try {
-    if (frame.contentDocument?.documentElement.hasAttribute("data-smfb-mounted")) els.doc.dataset.ownComments = "";
-  } catch {
-    // A page the reader cannot read keeps the reader's button.
-  }
 }
 
 // --- source view ---

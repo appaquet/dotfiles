@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Making handoffs visible</title>
+    <link rel="stylesheet" href="/_show-me/feedback.css" />
     <style>
       :root {
         color-scheme: dark;
@@ -203,12 +204,12 @@
 
     <main id="slides">
       <!-- BEGIN SLIDES -->
-      <section>
+      <section id="handoffs">
         <h1>Make handoffs visible</h1>
         <p class="slide-summary">Use one queue so the next owner can see what is waiting.</p>
       </section>
 
-      <section>
+      <section id="shared-queue">
         <h1>One queue makes ownership clear</h1>
         <div class="slide-comparison">
           <div>
@@ -222,7 +223,7 @@
         </div>
       </section>
 
-      <section>
+      <section id="request-states">
         <h1>Use three states to track each request</h1>
         <figure class="slide-visual">
           <div class="slide-flow" role="img" aria-label="A request moves from Waiting to Assigned, then to Done.">
@@ -240,35 +241,39 @@
 
     <script>
       (() => {
-        const slides = [...document.querySelectorAll("#slides > section")];
+        const root = document.querySelector("#slides");
+        const slides = [...root.querySelectorAll(":scope > section")];
         if (slides.length === 0) return;
 
         const controls = document.querySelector("#slide-controls");
         const previous = document.querySelector("#previous-slide");
         const next = document.querySelector("#next-slide");
         const position = document.querySelector("#slide-position");
-        let current = 0;
+        let current = Math.max(0, slideIndex(location.hash.slice(1)));
 
-        slides.slice(1).forEach((slide) => { slide.hidden = true; });
+        slides.forEach((slide, index) => { slide.hidden = index !== current; });
         updateControls();
         controls.hidden = false;
 
-        previous.addEventListener("click", () => move(-1, previous));
-        next.addEventListener("click", () => move(1, next));
+        previous.addEventListener("click", () => showSlide(current - 1, previous));
+        next.addEventListener("click", () => showSlide(current + 1, next));
+        window.addEventListener("hashchange", () => showSlide(slideIndex(location.hash.slice(1))));
         document.addEventListener("keydown", (event) => {
           if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 
-          // Leave arrow keys alone when anything on the slide has focus.
+          // Leave arrow keys to text selection, editors, and other controls.
+          if (document.getSelection()?.isCollapsed === false) return;
           if (event.target !== document.body && event.target !== previous && event.target !== next) return;
 
           event.preventDefault();
-          if (!event.repeat) move(event.key === "ArrowLeft" ? -1 : 1);
+          if (!event.repeat) showSlide(current + (event.key === "ArrowLeft" ? -1 : 1));
         });
 
-        function move(direction, trigger) {
-          const target = current + direction;
-          if (target < 0 || target >= slides.length) return;
+        if (location.protocol !== "file:") void mountSlideFeedback();
+
+        function showSlide(target, trigger) {
+          if (target < 0 || target >= slides.length || target === current) return;
 
           if (trigger && slides[current].contains(document.activeElement)) trigger.focus();
           slides[current].hidden = true;
@@ -278,11 +283,35 @@
           window.scrollTo(0, 0);
         }
 
+        function slideIndex(id) {
+          return id ? slides.findIndex((slide) => slide.id === id) : -1;
+        }
+
         function updateControls() {
           // Keep a boundary button focusable so arriving at an end never steals focus.
           previous.setAttribute("aria-disabled", String(current === 0));
           next.setAttribute("aria-disabled", String(current === slides.length - 1));
           position.textContent = `Slide ${current + 1} of ${slides.length}`;
+        }
+
+        async function mountSlideFeedback() {
+          const { mountFeedback } = await import("/_show-me/feedback.js");
+          const feedback = mountFeedback({
+            root,
+            onNavigate: ({ targetId }) => {
+              const target = slideIndex(targetId);
+              if (target === -1) return;
+              showSlide(target);
+              feedback.closeDrawer();
+            },
+          });
+
+          feedback.setTargets(slides.filter((slide) => slide.id).map((element) => ({
+            id: element.id,
+            label: element.querySelector(":scope > h1")?.textContent.trim() || element.id,
+            sourceLabel: document.title,
+            element,
+          })));
         }
       })();
     </script>

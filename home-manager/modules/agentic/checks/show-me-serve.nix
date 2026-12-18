@@ -68,6 +68,7 @@ pkgs.runCommand "show-me-serve-check"
     nativeBuildInputs = [
       testShowMeServe
       showMe
+      pkgs.bun
       pkgs.coreutils
       pkgs.curl
       pkgs.gnugrep
@@ -131,6 +132,41 @@ pkgs.runCommand "show-me-serve-check"
 
       curl -fsS --output "$TMPDIR/body" "$url" || fail "$message"
       grep -q -- "$marker" "$TMPDIR/body" || fail "$message"
+    }
+
+    # Follow the served module imports so a missing shared asset fails the smoke check,
+    # regardless of which module the bundler puts target discovery in.
+    expect_auto_feedback() {
+      bun run - "$1" <<'JS' || fail "The packaged auto-feedback module or its dependencies could not load."
+    const assets = new URL("/_show-me/", process.argv[2]);
+    const stylesheet = new URL("feedback.css", assets);
+    const modules = new Set([new URL("feedback-auto.js", assets).href]);
+    const transpiler = new Bun.Transpiler({ loader: "js" });
+    let code = "";
+
+    for (const url of modules) {
+      if (!url.startsWith(assets.href)) throw new Error("Nonlocal feedback import: " + url);
+      const source = await fetchAsset(url, "text/javascript");
+      code += source + "\n";
+      for (const { path } of transpiler.scanImports(source)) modules.add(new URL(path, url).href);
+    }
+
+    for (const hook of ["showMeFeedback", "data-target-id", stylesheet.pathname]) {
+      if (!code.includes(hook)) throw new Error("Auto-feedback does not include " + hook);
+    }
+    const css = await fetchAsset(stylesheet, "text/css");
+    if (!css.includes(".smfb-launcher")) throw new Error("Feedback stylesheet is missing its launcher styles.");
+
+    async function fetchAsset(url, mediaType) {
+      const response = await fetch(url, { redirect: "error" });
+      if (!response.ok) throw new Error("Could not load " + url + ": HTTP " + response.status);
+      const contentType = response.headers.get("content-type");
+      if (contentType?.split(";")[0] !== mediaType) throw new Error("Unexpected content type for " + url + ": " + contentType);
+      const body = await response.text();
+      if (!body.trim()) throw new Error("Empty asset: " + url);
+      return body;
+    }
+    JS
     }
 
     # The reader shell and the includes load every library from the bundle, never a CDN.
@@ -288,10 +324,9 @@ pkgs.runCommand "show-me-serve-check"
       # The bundle's public entries and stylesheets keep stable names under the reserved namespace.
       expect_served "$base/_show-me/main.js" 'smd-text-line' "The reader bundle was not served."
       expect_served "$base/_show-me/feedback.js" 'mountFeedback' "The shared feedback asset was not served."
-      expect_served "$base/_show-me/feedback-auto.js" 'data-target-id' "The one-line feedback entry was not served."
       expect_served "$base/_show-me/docs.css" 'smd-' "The reader stylesheet was not served."
-      expect_served "$base/_show-me/feedback.css" 'smfb' "The feedback stylesheet was not served."
       expect_served "$base/_show-me/diagrams.css" 'smdg' "The diagram stylesheet was not served."
+      expect_auto_feedback "$base"
 
       # The diagram include reaches the diagram runtime through a content-hashed chunk.
       expect_served "$base/_show-me/diagrams-auto.js" 'DOMContentLoaded' "The one-line diagram entry was not served."

@@ -1,7 +1,6 @@
 /*
- * Shared text-feedback component styling for show-me artifacts and the docs
- * reader. Every rule is namespaced under `.smfb` so host artifacts keep their
- * own typography, controls, and layout.
+ * Shared feedback styling for show-me artifacts and the docs reader. The drawer
+ * and choice state are scoped so host artifacts keep their own controls and layout.
  */
 
 .smfb {
@@ -35,6 +34,28 @@
 .smfb :focus-visible {
   outline: 2px solid var(--smfb-focus);
   outline-offset: 2px;
+}
+
+button[data-smfb-choice][aria-pressed]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+button[data-smfb-choice][aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+.smfb-choice-marker {
+  font-weight: bold;
+}
+
+.smfb-choice-marker[hidden] {
+  display: none;
+}
+
+.smfb-choice-status:not(:empty) {
+  display: block;
+  margin-block-start: 0.4rem;
 }
 
 /* Host rules on element selectors such as `footer`, `header`, or `button` must not

@@ -12,13 +12,13 @@
 
         * Look first: code, docs, skills, prior decisions, permitted research. Observe state yourself (repository, services, hardware) rather than asking me.
 
-        * Propose, don't interview: focus on the outcome or direction, not fine-grained choices. When needed, ${scope.harness.prose.questions.request}.
+        * Propose, don't interview: focus on the outcome or direction, not fine-grained choices. For nonvisual questions, ${scope.harness.prose.questions.request} when needed.
 
         * Make each question, with its option labels and descriptions, understandable on its own, in plain language. Group independent questions; ask dependent ones in sequence.
 
-        * When a choice is better shown than described (layout, look, spacing, color, composition, options side by side), show it with ${
+        * When a decision depends on comparing how options look or feel, use ${
           scope.skills."show-me".reference
-        } and ask for the pick, or flag your assumed default, in the message carrying the link. Never encode a visual option as ASCII inside a question, including option labels, descriptions, and preview panes.
+        } even if I did not ask for a visual. Put a choice button and a way to leave a written note on each alternative in the HTML. Link the mock, explain how to leave feedback and flag any assumed default in the same message. Do not ask me to pick again in chat or a questionnaire. A pick is not implementation approval. Never encode a visual option as ASCII inside a question, including option labels, descriptions, and preview panes.
 
         * Never ask what to do next or whether to continue: take the next step or stop where the workflow says.
 

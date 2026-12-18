@@ -472,12 +472,6 @@ body:has(.smfb-drawer.smfb-open) :is(.smd-outline-frame, .smd-outlinetoggle) {
   padding-bottom: 1rem;
 }
 
-/* A framed page with the feedback include brings its own comments button; the
-   reader's would sit on top of it. */
-.smd:has(.smd-doc[data-own-comments]) .smfb-launcher {
-  display: none;
-}
-
 /* An unstyled page expects a white canvas, as it would get in its own tab. */
 .smd-frame {
   display: block;

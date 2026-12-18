@@ -4,8 +4,8 @@
  * A host mounts one instance over an annotatable text root and registers the
  * targets a comment may belong to: a section, any authored text region, or a
  * line view of a text file. The component owns selection capture, the comment
- * popover and the drawer, saves comments through the show-me server, and never
- * mutates the host document.
+ * popover and the drawer, and saves comments through the show-me server.
+ * HTML artifacts can also declare choice buttons that save section comments.
  */
 
 import type { CommentIdentity, CommentSource, CommentTarget, JudgedComment, NewReviewComment, ReviewComment } from "../../shared/comments.ts";
@@ -13,6 +13,7 @@ import { formatHandback, formatLineRange } from "../../shared/handback.ts";
 import { isOutdated } from "../../shared/outdated.ts";
 import { requireElement } from "../dom.ts";
 import { type CommentBackend, type CommentChange, serverBackend } from "./backend.ts";
+import { choiceElement, choiceNavigationId, type ChoiceOption, type ChoiceQuestion, choiceState, mountChoices, persistChoice } from "./choices.ts";
 
 /** A text region a comment may belong to, as a host registers it. */
 export type FeedbackTarget = {
@@ -30,7 +31,7 @@ export type FeedbackTarget = {
 };
 
 /** Where a comment's place link leads: the file, the section id (empty when none) and the target. */
-export type FeedbackPlace = { sourceId: string; targetId: string; target: CommentTarget };
+export type FeedbackPlace = { sourceId: string; sourceKind?: CommentSource["kind"]; targetId: string; target: CommentTarget };
 
 /** What a comment is about before AP writes it: everything but the text. */
 export type CommentDraft = Omit<NewReviewComment, "body">;
@@ -54,13 +55,31 @@ export type FeedbackOptions = {
 };
 
 /** The controller `mountFeedback` returns to its host. */
-export type FeedbackController = ReturnType<typeof mountFeedback>;
+export type FeedbackController = ReturnType<typeof createFeedback>;
+
+type FrameContent = {
+  frame: HTMLIFrameElement;
+  document: Document;
+  root: () => Element | null | undefined;
+  artifactPath: string;
+  onNavigate?: FeedbackOptions["onNavigate"];
+  onCountChange?: FeedbackOptions["onCountChange"];
+};
+
+/** A frame created by the reader can route an explicit mount to the shell's controller. */
+export const FRAME_FEEDBACK_HOST = Symbol.for("show-me.frame-feedback");
+export type FeedbackFrame = HTMLIFrameElement & {
+  [FRAME_FEEDBACK_HOST]?: (document: Document, options: FeedbackOptions) => FeedbackController | undefined;
+};
 
 /** The drawer's sections: open comments, open ones whose quote is gone, and resolved ones. */
 export type CommentGroups = { open: ReviewComment[]; outdated: ReviewComment[]; resolved: ReviewComment[] };
 
 /** Which file records the drawer shows. A reader without a loaded file has no current-file records. */
-type CommentScope = { kind: "all" } | { kind: "current"; source: CommentSource | null } | { kind: "artifact"; path: string };
+type CommentScope =
+  | { kind: "all" }
+  | { kind: "current"; source: CommentSource | null; artifactPath?: string }
+  | { kind: "artifact"; path: string };
 
 /** A registered target with its defaults filled in. */
 type ResolvedTarget = {
@@ -144,8 +163,22 @@ let instanceCount = 0;
  * `root` is the element holding annotatable text and may be a function when the
  * host swaps the annotated document. Comments load from the server right away.
  */
-export function mountFeedback(options: FeedbackOptions = {}) {
-  const getRoot = () => (typeof options.root === "function" ? options.root() : options.root);
+export function mountFeedback(options: FeedbackOptions = {}): FeedbackController {
+  return feedbackFrame()?.[FRAME_FEEDBACK_HOST]?.(document, options) ?? createFeedback(options);
+}
+
+/** Only the iframe created by the reader opts into shell-owned feedback. */
+export function feedbackFrame(): FeedbackFrame | null {
+  const frame = window.frameElement as FeedbackFrame | null;
+  return frame?.[FRAME_FEEDBACK_HOST] && new URL(frame.src).pathname === location.pathname ? frame : null;
+}
+
+function createFeedback(options: FeedbackOptions) {
+  let frameContent: FrameContent | null = null;
+  let frameListeners: AbortController | null = null;
+  const getRoot = () => frameContent
+    ? frameContent.root()
+    : typeof options.root === "function" ? options.root() : options.root;
   const title = options.title ?? "Comments";
   const sourceKind = options.sourceKind ?? "artifact";
   const artifact = options.artifact ?? pagePath();
@@ -155,6 +188,10 @@ export function mountFeedback(options: FeedbackOptions = {}) {
 
   const targets = new Map<string, ResolvedTarget>();
   const byElement = new Map<Element, ResolvedTarget>();
+  // Question anchors never enter the selection map; only option prose is annotatable.
+  let questions: ChoiceQuestion[] = [];
+  const savingChoices = new Set<string>();
+  const choiceErrors = new WeakMap<ChoiceQuestion, string>();
   // Browser verdicts for comments the server cannot judge (artifact pages), taken from the shown view.
   const outdated = new Map<string, boolean>();
   let comments: JudgedComment[] = [];
@@ -162,6 +199,7 @@ export function mountFeedback(options: FeedbackOptions = {}) {
   let loaded = false;
   let refreshing = false;
   let refreshVersion = 0;
+  let commentRevision = 0;
   let pending: Pending | null = null;
   let saving = false;
   let selectionTimer: ReturnType<typeof setTimeout> | undefined;
@@ -233,9 +271,12 @@ export function mountFeedback(options: FeedbackOptions = {}) {
   function registerTarget(target: FeedbackTarget) {
     if (!target?.id) throw new Error("A feedback target needs an id");
     addTarget(target);
+    const registered = targets.get(target.id);
     recheckAnchors();
     renderFeedback();
-    return () => unregisterTarget(target.id);
+    return () => {
+      if (targets.get(target.id) === registered) unregisterTarget(target.id);
+    };
   }
 
   function unregisterTarget(targetId: string) {
@@ -254,23 +295,28 @@ export function mountFeedback(options: FeedbackOptions = {}) {
   }
 
   /** The comments this instance lists, in file order. */
-  function getComments(): ReviewComment[] {
-    return visibleComments().map((comment) => structuredClone(comment));
+  function getComments(scope = drawerScope()): ReviewComment[] {
+    const visible = sourceKind === "artifact" ? visibleComments() : commentsInScope(comments, scope);
+    return visible.map((comment) => structuredClone(comment));
   }
 
   /** Open the popover for a comment on a whole registered section. */
   function openSectionComment(targetId: string, anchor?: Element | null) {
     const target = targets.get(targetId);
     if (!target) return;
-    const rect = (anchor ?? target.element)?.getBoundingClientRect();
-    if (!rect) return;
-    replacePending({ ...sectionDraft(target, "", "", ""), anchorRect: rect, origin: "offer" });
+    const section = anchor ?? target.element;
+    if (!section) return;
+
+    const draft = sectionDraft(target, "", "", "");
+    if (keepDraft(draft)) return;
+    replacePending({ ...draft, anchorRect: elementRect(section), origin: "offer" });
     openPopover();
   }
 
   /** Open the popover for a comment the host describes, such as a whole-file comment. */
   function openComment(draft: CommentDraft, anchor: Element | DOMRect) {
-    const rect = anchor instanceof DOMRect ? anchor : anchor.getBoundingClientRect();
+    if (keepDraft(draft)) return;
+    const rect = "getBoundingClientRect" in anchor ? elementRect(anchor) : anchor;
     replacePending({ ...draft, anchorRect: rect, origin: "offer" });
     openPopover();
   }
@@ -281,19 +327,27 @@ export function mountFeedback(options: FeedbackOptions = {}) {
    * `onClose` runs once the offer is saved, cancelled or replaced.
    */
   function offerComment(draft: CommentDraft, anchorRect: DOMRect, onClose?: () => void) {
-    const next: Pending = { ...draft, anchorRect, origin: "offer", onClose };
+    if (keepDraft(draft)) {
+      onClose?.();
+      return;
+    }
+    const rect = frameContent ? frameRect(frameContent.frame, anchorRect) : anchorRect;
+    const next: Pending = { ...draft, anchorRect: rect, origin: "offer", onClose };
     if (isPopoverOpen()) {
       replacePending(next);
       showPendingPlace();
       return;
     }
     replacePending(next);
-    showAddButton(anchorRect);
+    showAddButton(rect);
   }
 
   /** The file used for the current-file filter and the whole-file comment action. Null means there is no active file. */
   function setFileSource(source: CommentSource | null) {
-    if (source?.kind !== fileSource?.kind || source?.path !== fileSource?.path) cancelClear();
+    if (source?.kind !== fileSource?.kind || source?.path !== fileSource?.path) {
+      cancelClear();
+      resetSelectionOffer();
+    }
     fileSource = source;
     els.fileComment.hidden = source === null;
     // A file edited on disk gets its new verdict when its view is shown.
@@ -329,13 +383,17 @@ export function mountFeedback(options: FeedbackOptions = {}) {
   }
 
   /** Read the comments again from the server. */
-  async function refresh() {
+  async function refresh(): Promise<void> {
     const version = ++refreshVersion;
+    const revision = commentRevision;
     refreshing = true;
     els.clear.disabled = true;
+    renderChoices();
     try {
       const listed = await backend.list();
       if (version !== refreshVersion) return;
+      // A write that completed while listing may not appear in this snapshot.
+      if (revision !== commentRevision) return refresh();
       comments = listed;
       loadError = null;
       loaded = true;
@@ -350,15 +408,63 @@ export function mountFeedback(options: FeedbackOptions = {}) {
 
   /** False while text AP typed is not saved yet, so a host can warn before leaving. */
   function isPersistent() {
-    const typing = isPopoverOpen() && els.input.value.trim() !== "";
-    return !typing && itemForm === null;
+    return !hasPopoverDraft() && itemForm === null;
   }
 
   function destroy() {
+    detachFrame();
     controller.abort();
     clearTimeout(selectionTimer);
     clearTimeout(statusTimer);
     wrapper.remove();
+  }
+
+  /** Switch the selection source without moving the drawer into the frame. */
+  function attachFrame(content: FrameContent) {
+    detachFrame();
+    frameContent = content;
+    const listeners = (frameListeners = new AbortController());
+    const signal = listeners.signal;
+    content.document.addEventListener("selectionchange", queueSelection, { signal });
+    // Scrolling a nested container also moves the range inside the frame.
+    content.document.addEventListener("scroll", followFrameScroll, { capture: true, signal });
+    window.addEventListener("scroll", followFrameScroll, { capture: true, signal });
+    window.addEventListener("resize", followFrameScroll, { signal });
+    content.document.defaultView?.addEventListener("resize", followFrameScroll, { signal });
+    const root = content.root();
+    if (root) questions = mountChoices(root, (question, option) => void saveChoice(question, option), signal);
+    if (questions.length > 0) {
+      const stylesheet = content.document.createElement("link");
+      stylesheet.rel = "stylesheet";
+      stylesheet.href = "/_show-me/feedback.css";
+      content.document.head.append(stylesheet);
+      signal.addEventListener("abort", () => stylesheet.remove(), { once: true });
+    }
+    cancelClear();
+    renderFeedback();
+    return () => {
+      if (frameListeners === listeners) detachFrame();
+    };
+  }
+
+  /** The element for a registered target, in either the reader or the framed document. */
+  function targetElement(id: string) {
+    return choiceElement(questions, id, questionState) ?? targets.get(id)?.element ?? null;
+  }
+
+  function artifactElement(path: string, id: string) {
+    return frameContent?.artifactPath === path ? targetElement(id) : null;
+  }
+
+  function detachFrame() {
+    if (!frameContent) return;
+    frameListeners?.abort();
+    questions = [];
+    frameListeners = null;
+    frameContent = null;
+    resetSelectionOffer();
+    cancelClear();
+    setTargets([]);
   }
 
   function openFileComment() {
@@ -393,9 +499,10 @@ export function mountFeedback(options: FeedbackOptions = {}) {
   }
 
   function sourceOf(target: ResolvedTarget): CommentSource {
-    const path = sourceKind === "artifact" ? artifact : target.sourceId;
+    const kind = frameContent ? "artifact" : sourceKind;
+    const path = frameContent?.artifactPath ?? (kind === "artifact" ? artifact : target.sourceId);
     const label = target.sourceLabel;
-    return { kind: sourceKind, path, ...(label && label !== path ? { label } : {}) };
+    return { kind, path, ...(label && label !== path ? { label } : {}) };
   }
 
   function sectionDraft(target: ResolvedTarget, quote: string, prefix: string, suffix: string): CommentDraft {
@@ -415,6 +522,7 @@ export function mountFeedback(options: FeedbackOptions = {}) {
   function anchorVerdict(comment: ReviewComment): boolean | null {
     const { target } = comment;
     if (target.kind === "file") return false;
+    if (choiceNavigationId(comment) && comment.quote === "") return false;
 
     const shown = [...targets.values()].filter((entry) => {
       const source = sourceOf(entry);
@@ -433,7 +541,7 @@ export function mountFeedback(options: FeedbackOptions = {}) {
 
   function drawerScope(): CommentScope {
     if (sourceKind === "artifact") return { kind: "artifact", path: artifact };
-    return currentFileOnly ? { kind: "current", source: fileSource } : { kind: "all" };
+    return currentFileOnly ? { kind: "current", source: fileSource, artifactPath: frameContent?.artifactPath } : { kind: "all" };
   }
 
   function visibleComments(): ReviewComment[] {
@@ -447,13 +555,16 @@ export function mountFeedback(options: FeedbackOptions = {}) {
   // --- selection capture ---
 
   function capturePending(): Pending | null {
-    const selection = window.getSelection();
+    const root = getRoot();
+    const selection = root?.ownerDocument.getSelection();
     if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
     const range = selection.getRangeAt(0);
-    const target = resolveTarget(range.startContainer, range.endContainer, { root: getRoot(), byElement });
+    const target = resolveTarget(range.startContainer, range.endContainer, { root, byElement });
     if (!target) return null;
 
-    const anchorRect = range.getBoundingClientRect();
+    const rect = range.getBoundingClientRect();
+    const anchorRect = frameContent ? visibleFrameRect(frameContent.frame, rect) : rect;
+    if (!anchorRect) return null;
     if (target.lineOf) {
       const text = range.toString();
       const quote = text.trim();
@@ -488,10 +599,38 @@ export function mountFeedback(options: FeedbackOptions = {}) {
       return;
     }
     // A collapsed selection ends a selection comment, but not a host's offer.
-    if (pending?.origin === "selection") {
-      dropPending();
-      hideAddButton();
-    }
+    if (pending?.origin === "selection") resetSelectionOffer();
+  }
+
+  function queueSelection() {
+    clearTimeout(selectionTimer);
+    selectionTimer = setTimeout(followSelection, SELECTION_DELAY_MS);
+  }
+
+  function followFrameScroll() {
+    if (pending?.origin === "offer" || isPopoverOpen()) return;
+    if (frameContent?.document.getSelection()?.isCollapsed === false) followSelection();
+  }
+
+  function keepDraft(draft: CommentDraft): boolean {
+    if (!pending || !hasPopoverDraft()) return false;
+    if (!saving && pending.source.kind === draft.source.kind && pending.source.path === draft.source.path) return false;
+    els.input.focus();
+    return true;
+  }
+
+  /** A navigation retires unsent offers, but leaves any typed draft at its original source. */
+  function resetSelectionOffer() {
+    clearTimeout(selectionTimer);
+    if (hasPopoverDraft()) return;
+    if (isPopoverOpen()) closePopover();
+    else dropPending();
+    hideAddButton();
+  }
+
+  function elementRect(element: Element) {
+    const rect = element.getBoundingClientRect();
+    return frameContent && element.ownerDocument === frameContent.document ? frameRect(frameContent.frame, rect) : rect;
   }
 
   function replacePending(next: Pending) {
@@ -508,7 +647,8 @@ export function mountFeedback(options: FeedbackOptions = {}) {
   function showAddButton(rect: DOMRect) {
     const maxLeft = document.documentElement.clientWidth - 110;
     els.add.style.display = "block";
-    els.add.style.top = `${window.scrollY + rect.bottom + 6}px`;
+    const top = Math.min(rect.bottom + 6, document.documentElement.clientHeight - els.add.offsetHeight - 8);
+    els.add.style.top = `${window.scrollY + Math.max(8, top)}px`;
     els.add.style.left = `${Math.max(8, Math.min(window.scrollX + rect.left, window.scrollX + maxLeft))}px`;
   }
 
@@ -520,6 +660,10 @@ export function mountFeedback(options: FeedbackOptions = {}) {
 
   function isPopoverOpen() {
     return els.popover.style.display === "block";
+  }
+
+  function hasPopoverDraft() {
+    return isPopoverOpen() && (saving || els.input.value.trim() !== "");
   }
 
   /** Show the popover for the pending comment; an open popover only takes the new place and keeps its text. */
@@ -537,7 +681,8 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     els.popover.style.display = "block";
     const rect = pending.anchorRect;
     const maxLeft = document.documentElement.clientWidth - els.popover.offsetWidth - 8;
-    els.popover.style.top = `${window.scrollY + rect.bottom + 8}px`;
+    const top = Math.min(rect.bottom + 8, document.documentElement.clientHeight - els.popover.offsetHeight - 8);
+    els.popover.style.top = `${window.scrollY + Math.max(8, top)}px`;
     els.popover.style.left = `${Math.max(8, Math.min(window.scrollX + rect.left, window.scrollX + maxLeft))}px`;
     hideAddButton();
     els.input.focus();
@@ -554,7 +699,7 @@ export function mountFeedback(options: FeedbackOptions = {}) {
   function closePopover() {
     els.popover.style.display = "none";
     dropPending();
-    if (lastFocused instanceof HTMLElement && document.contains(lastFocused)) lastFocused.focus();
+    if (lastFocused instanceof HTMLElement && document.contains(lastFocused) && lastFocused.getClientRects().length > 0) lastFocused.focus();
   }
 
   async function savePopover() {
@@ -567,6 +712,7 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     els.save.disabled = true;
     try {
       comments.push(await backend.create({ ...draft, body: text }));
+      commentRevision++;
     } catch (error) {
       // The popover keeps the text, so Save retries it.
       showError(`Not saved: ${errorText(error)}`);
@@ -584,7 +730,7 @@ export function mountFeedback(options: FeedbackOptions = {}) {
       return;
     }
     closePopover();
-    window.getSelection()?.removeAllRanges();
+    if (!frameContent || frameContent.artifactPath === saved.source.path) getRoot()?.ownerDocument.getSelection()?.removeAllRanges();
   }
 
   function showError(message: string) {
@@ -592,6 +738,80 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     els.error.hidden = message === "";
   }
 
+  // --- artifact choices ---
+
+  function questionSource(question: ChoiceQuestion): CommentSource {
+    const path = frameContent?.artifactPath ?? artifact;
+    const label = question.element.ownerDocument.title.trim();
+    return { kind: "artifact", path, ...(label && label !== path ? { label } : {}) };
+  }
+
+  function questionState(question: ChoiceQuestion) {
+    return choiceState(comments, questionSource(question), question.targetId, question.options);
+  }
+
+  function questionKey(question: ChoiceQuestion) {
+    return JSON.stringify([questionSource(question).path, question.targetId]);
+  }
+
+  async function saveChoice(question: ChoiceQuestion, option: ChoiceOption) {
+    const key = questionKey(question);
+    if (!loaded || loadError || refreshing || savingChoices.has(key)) return;
+
+    const state = questionState(question);
+    if (state.kind === "blocked" || (state.kind === "selected" && state.optionId === option.id)) return;
+    const draft: CommentDraft = {
+      source: questionSource(question),
+      target: { kind: "section", id: question.targetId, label: question.label },
+      quote: "",
+      prefix: "",
+      suffix: "",
+    };
+
+    savingChoices.add(key);
+    choiceErrors.delete(question);
+    if (option.button.nextElementSibling !== question.status) option.button.after(question.status);
+    renderChoices();
+    try {
+      const stored = await persistChoice(backend, draft, state, option);
+      if (!stored) return;
+      if (comments.some(({ id }) => id === stored.id)) {
+        comments = comments.map((comment) => comment.id === stored.id ? stored : comment);
+      } else {
+        comments.push(stored);
+      }
+      commentRevision++;
+      renderFeedback();
+    } catch (error) {
+      choiceErrors.set(question, `Choice not saved: ${errorText(error)}`);
+    } finally {
+      savingChoices.delete(key);
+      renderChoices();
+    }
+  }
+
+  function renderChoices() {
+    for (const question of questions) {
+      const state = questionState(question);
+      const busy = savingChoices.has(questionKey(question));
+      const blocked = busy || refreshing || !loaded || loadError !== null || state.kind === "blocked";
+      for (const { id, button, marker } of question.options) {
+        const selected = state.kind === "selected" && state.optionId === id;
+        button.setAttribute("aria-pressed", String(selected));
+        button.setAttribute("aria-disabled", String(blocked));
+        marker.hidden = !selected;
+      }
+
+      let message = choiceErrors.get(question) ?? "";
+      if (busy) message = "Saving choice…";
+      else if (loadError) message = "Choices could not load. Reopen Comments to retry.";
+      else if (!loaded) message = "Loading choices…";
+      else if (state.kind === "blocked") message = state.reason === "conflict"
+        ? "More than one answer is open. Review them in Comments."
+        : "The open answer does not match an option. Review it in Comments.";
+      if (question.status.textContent !== message) question.status.textContent = message;
+    }
+  }
   // --- drawer actions ---
 
   function startEditing(commentId: string) {
@@ -636,6 +856,7 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     try {
       const updated = await backend.update(commentId, change);
       comments = comments.map((comment) => (comment.id === commentId ? updated : comment));
+      commentRevision++;
       showStatus("");
       return true;
     } catch (error) {
@@ -652,6 +873,7 @@ export function mountFeedback(options: FeedbackOptions = {}) {
       return;
     }
     comments = comments.filter((comment) => comment.id !== commentId);
+    commentRevision++;
     outdated.delete(commentId);
     showStatus("");
     if (itemForm?.id === commentId) itemForm = null;
@@ -716,6 +938,7 @@ export function mountFeedback(options: FeedbackOptions = {}) {
         outdated.delete(id);
         return false;
       });
+      commentRevision++;
       renderFeedback();
       showStatus(deleted === 0 ? "The selected comments were already gone." : `Deleted ${deleted} ${deleted === 1 ? "comment" : "comments"}.`);
     } catch (error) {
@@ -759,6 +982,7 @@ export function mountFeedback(options: FeedbackOptions = {}) {
   // --- rendering ---
 
   function renderFeedback() {
+    renderChoices();
     // A form whose comment is gone (deleted, or removed by a refresh) has nothing left to save.
     if (itemForm && !comments.some((comment) => comment.id === itemForm?.id)) itemForm = null;
     const formFocused = document.activeElement?.closest?.(".smfb-item-edit, .smfb-item-note") ?? null;
@@ -796,6 +1020,10 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     // Rebuilding the list replaced the focused form; the new one takes the focus back.
     if (formFocused) focusEnd(els.list.querySelector<HTMLInputElement | HTMLTextAreaElement>(".smfb-item-edit, .smfb-item-note"));
     if (onCountChange) onCountChange(badgeCount);
+    if (frameContent?.onCountChange) {
+      const path = frameContent.artifactPath;
+      frameContent.onCountChange(comments.filter(({ source, status }) => source.kind === "artifact" && source.path === path && status === "open").length);
+    }
   }
 
   // --- wiring ---
@@ -803,8 +1031,7 @@ export function mountFeedback(options: FeedbackOptions = {}) {
   // Selection changes cover mouse, keyboard and touch selection alike; the delay
   // lets a drag finish before the button moves.
   listen(document, "selectionchange", () => {
-    clearTimeout(selectionTimer);
-    selectionTimer = setTimeout(followSelection, SELECTION_DELAY_MS);
+    if (!frameContent) queueSelection();
   });
   listen(els.add, "click", openPopover);
   listen(els.launcher, "click", () => {
@@ -896,11 +1123,22 @@ export function mountFeedback(options: FeedbackOptions = {}) {
 
   function navigate(commentId: string) {
     const comment = comments.find((entry) => entry.id === commentId);
-    if (!comment || !onNavigate) return;
-    const targetId = comment.target.kind === "section" ? comment.target.id : "";
-    onNavigate({ sourceId: comment.source.path, targetId, target: comment.target });
+    if (!comment) return;
+    const choiceId = choiceNavigationId(comment);
+    const targetId = choiceId ?? (comment.target.kind === "section" ? comment.target.id : "");
+    const place = { sourceId: comment.source.path, sourceKind: comment.source.kind, targetId, target: comment.target };
+    const localArtifact = comment.source.kind === "artifact" && comment.source.path === frameContent?.artifactPath;
+    const handle = localArtifact ? frameContent?.onNavigate ?? onNavigate : onNavigate;
+    if (handle) handle(place);
+    else if (targetId && comment.source.kind === "artifact" && sourceKind === "artifact" && comment.source.path === artifact) {
+      targetElement(targetId)?.scrollIntoView({ block: "start" });
+    }
   }
 
+  const root = getRoot();
+  if (sourceKind === "artifact" && root) {
+    questions = mountChoices(root, (question, option) => void saveChoice(question, option), controller.signal);
+  }
   renderFeedback();
   void refresh();
 
@@ -908,6 +1146,9 @@ export function mountFeedback(options: FeedbackOptions = {}) {
     registerTarget,
     unregisterTarget,
     setTargets,
+    attachFrame,
+    targetElement,
+    artifactElement,
     getComments,
     openSectionComment,
     openComment,
@@ -968,10 +1209,13 @@ export function commentsInScope<T extends ReviewComment>(comments: T[], scope: C
   }
   if (!scope.source) return [];
 
-  // Reader records use the URL path; standalone artifact records use the decoded file path.
-  const { path } = scope.source;
-  const artifactPath = pagePath(path);
-  return comments.filter(({ source }) => source.path === (source.kind === "artifact" ? artifactPath : path));
+  // Reader records use the URL path; artifact records use the decoded path or an authored identity.
+  const { kind, path } = scope.source;
+  const canonicalArtifact = kind === "doc" && /\.html?$/i.test(path) ? pagePath(path) : undefined;
+  return comments.filter(({ source }) =>
+    (source.kind === kind && source.path === path)
+    || (source.kind === "artifact" && (source.path === canonicalArtifact || source.path === scope.artifactPath))
+  );
 }
 
 /**
@@ -1114,6 +1358,23 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function frameRect(frame: HTMLIFrameElement, rect: DOMRect): DOMRect {
+  const bounds = frame.getBoundingClientRect();
+  return new DOMRect(bounds.left + frame.clientLeft + rect.left, bounds.top + frame.clientTop + rect.top, rect.width, rect.height);
+}
+
+/** Clip a selection to the frame's visible area before positioning the affordance. */
+function visibleFrameRect(frame: HTMLIFrameElement, rect: DOMRect): DOMRect | null {
+  const left = Math.max(0, rect.left);
+  const right = Math.min(frame.clientWidth, rect.right);
+  const top = Math.max(0, rect.top);
+  const bottom = Math.min(frame.clientHeight, rect.bottom);
+  if (right <= left || bottom <= top) return null;
+  const visible = frameRect(frame, new DOMRect(left, top, right - left, bottom - top));
+  if (visible.bottom <= 0 || visible.top >= document.documentElement.clientHeight) return null;
+  return visible;
+}
+
 function walkToRoot<T>(
   node: NodeLike | null,
   root: ElementLike,
@@ -1134,7 +1395,7 @@ function walkToRoot<T>(
 function boundedContext(element: Element | null, range: Range, side: "prefix" | "suffix"): string {
   if (!element) return "";
   try {
-    const probe = document.createRange();
+    const probe = element.ownerDocument.createRange();
     probe.selectNodeContents(element);
     if (side === "prefix") probe.setEnd(range.startContainer, range.startOffset);
     else probe.setStart(range.endContainer, range.endOffset);

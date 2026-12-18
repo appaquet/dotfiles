@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Navigation comparison</title>
+  <link rel="stylesheet" href="artifact.css">
+  <style>
+    .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 1rem; }
+    .options article { border: 1px solid #a0afbf; border-radius: 0.5rem; padding: 1rem; }
+    .options h3 { margin-top: 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Navigation comparison</h1>
+    <p>Try the mock controls, then choose an option or select text to leave a note.</p>
+    <section data-smfb-question="navigation" data-smfb-question-label="Which navigation works better?">
+      <h2>Which navigation works better?</h2>
+      <div class="options">
+        <article data-target-id="navigation-a" data-target-label="Expanded navigation">
+          <h3>A · Expanded navigation</h3>
+          <p>Keep the destination names visible beside their icons.</p>
+          <details><summary>Browse destinations</summary><p>Home, Settings, Activity</p></details>
+          <p><button type="button" data-smfb-choice="A" disabled>Choose A</button></p>
+        </article>
+        <article data-target-id="navigation-b" data-target-label="Compact navigation">
+          <h3>B · Compact navigation</h3>
+          <p>Show icons first, with labels in a menu.</p>
+          <details><summary>Open menu</summary><p>Home, Settings, Activity</p></details>
+          <p><button type="button" data-smfb-choice="B" disabled>Choose B</button></p>
+        </article>
+      </div>
+    </section>
+    <section data-smfb-question="summary" data-smfb-question-label="Which activity summary works better?">
+      <h2>Which activity summary works better?</h2>
+      <div class="options">
+        <article data-target-id="summary-a" data-target-label="Latest activity">
+          <h3>A · Latest activity</h3>
+          <p>Put today's changes first.</p>
+          <p><button type="button" data-smfb-choice="A" disabled>Choose A</button></p>
+        </article>
+        <article data-target-id="summary-b" data-target-label="Grouped activity">
+          <h3>B · Grouped activity</h3>
+          <p>Keep related changes together by area.</p>
+          <p><button type="button" data-smfb-choice="B" disabled>Choose B</button></p>
+        </article>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -2,7 +2,7 @@
   nixantic.sources.context-management.skills."show-me" = {
     kind = "directory";
     main = { scope }: {
-      description = "Use when the user explicitly asks to show, visualize, explain visually, mock, or design something, asks to create or revise slides, a deck, or a presentation, asks to start, restart or reuse a show-me server, or asks to address show-me review comments.";
+      description = "Use when a decision depends on comparing visual alternatives or the user explicitly asks to show, visualize, explain visually, mock, or design something, asks to create or revise slides, a deck, or a presentation, asks to start, restart or reuse a show-me server, or asks to address show-me review comments.";
       asCommand = {
         opencode = true;
       };
@@ -16,7 +16,9 @@
 
         ## Boundaries
 
-        * Act only on explicit visual intent, direct skill invocation, or an explicit show-me server request.
+        * Use this skill for visual decisions covered by ${
+          scope.blocks."clarification-procedure".reference
+        }, explicit visual requests, direct skill invocation, server requests, or show-me review handback.
         * Do not include unrequested secrets or sensitive repository content.
         * Run `show-me-serve` in a herdr-core terminal through `hc`, never as a harness background job, shell `&`, or another unmanaged process. Load ${
           scope.skills."herdr-core".reference
@@ -29,6 +31,7 @@
 
         * Serve privately by default. Pass `--public` only when the user asks to make the artifact public or share the link, and drop it again when the user asks to stop sharing.
         * For a visual artifact request (including an explicit request to create or revise slides, a deck, or a presentation), select the serving root, create the artifact, ensure that root has a live show-me server, and return its URL.
+        * To collect a visual decision, serve an HTML comparison and follow Collect a visual decision below.
         * For a server-only request such as `start a show me server`, select the serving root, skip artifact creation, start or reuse its server, and return its root URL.
         * For a request to address a review, follow Address review comments; no server is needed.
 
@@ -41,7 +44,7 @@
 
         ## Create a visual artifact
 
-        Use this section only for artifact requests.
+        Use this section only for artifact requests and visual decisions.
 
         * Ensure ${scope.skills."frontend".reference} loaded before creating or editing any HTML artifact.
         * For a deck, read `slides.md` before authoring and follow it for both new decks and revisions.
@@ -57,7 +60,12 @@
         * When the user gives explicit design direction, replace or remove the template defaults instead of layering around them.
 
         * Use semantic markup, responsive layout, keyboard-accessible interaction, visible focus, adequate contrast, and reduced-motion handling.
-        * For a text-heavy review where the user should comment on named sections or selected passages, load `feedback.md` from this skill's directory and add its one-line include. Its comments join the serving root's review comments. Ordinary visuals keep their own choice controls and get no feedback UI.
+        * The reader provides one comments drawer for framed HTML without an include. Read `feedback.md` for named targets and bare-page feedback; for slide-by-slide feedback, keep the hooks described in `slides.md`.
+
+        ## Collect a visual decision
+
+        * Read `feedback.md` and use its choice buttons and commentable regions for every alternative. Keep choice buttons separate from controls that demonstrate the mock. Do not add choice buttons to an explanation-only visual.
+        * Link to the mock in the reader. Tell the user to use the buttons to save a pick, and to select text in any option to leave a note without choosing it. On handback, follow Address review comments below.
 
         ## Show a diagram
 
@@ -70,14 +78,15 @@
         * The server picks the mode from the URL and the request: `/` and directory URLs are generated indexes, a browser opening any file URL gets the reader (a viewer for that file type, a left-hand tree of every file, and review comments on any file), and `?raw=1` or any non-page request such as `curl` gets the file unchanged.
         * To show the user what changed in a repository, serve the repository root: the reader's tree then marks the changed files.
         * Open the reader by linking the file's real URL. There is no mode switch, manifest, or preparation step.
-        * Read `docs-viewer.md` in this skill's directory before relying on reader behavior, link handling, or comment scope.
+        * Read `docs-viewer.md` in this skill's directory for viewer modes and link handling.
 
         ## Address review comments
 
         * Comments the user leaves in the reader or through an artifact's feedback include are saved in the serving root, under the git-ignored `.show-me.local/`, and survive server restarts. Read and resolve them only with the `show-me` command; it works with no server running.
-        * When the user asks to address a review, run `show-me comments` from the directory holding `proj/` or `proj-adhoc/`, or pass `--root <serving root>`. It lists open comments by file, each with its id, its target (section, `path:start-end` lines, or whole file), the quoted text and the comment.
+        * When the user hands back a review or mock, run `show-me comments` from the directory holding `proj/` or `proj-adhoc/`, or pass `--root <serving root>`. It lists open comments by file, each with its id, its target (section, `path:start-end` lines, or whole file), the quoted text and the comment.
         * An `[outdated]` comment's quote is gone from its file: find what it referred to before acting, or ask the user when it can no longer be located.
-        * Address each comment, then resolve it with `show-me resolve <id> --note "<text>"`, the note saying in one line what was done or why nothing was. Leave a comment open and ask the user when it needs their decision.
+        * Address picks and written notes as ordinary review comments, then resolve each addressed item with `show-me resolve <id> --note "<text>"`, the note saying in one line what was done or why nothing was. Leave a comment open and ask the user when it needs their decision.
+        * When iterating, update the mock in place and send the same link to the revised mock. Have the user reload it if the page is already open.
         * `--all` adds resolved comments with their notes; `--json` prints the records with an `outdated` field (`null` when it cannot be judged).
         * Text the user pastes from the drawer's Copy open action is a fallback for reviewing away from the agent. It carries no ids: address it the same way, then resolve the matching comments from `show-me comments`.
 
