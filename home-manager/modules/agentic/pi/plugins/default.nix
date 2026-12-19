@@ -31,7 +31,7 @@ let
 
     # https://github.com/dbachelder/pi-btw
     {
-      package = "npm:pi-btw@0.10.0";
+      package = "npm:pi-btw@0.10.1";
     }
 
     # https://github.com/tintinweb/pi-subagents
