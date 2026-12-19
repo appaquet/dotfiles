@@ -13,6 +13,7 @@ let
         maxTokens = 32000;
         input = [
           "text"
+          "image"
         ];
 
         # Dotcore maps each effort to the model's own levels; "off" must be sent
@@ -35,10 +36,6 @@ let
         "qwen3.8-27b" = {
           contextWindow = 230000;
           maxTokens = 32000;
-          input = [
-            "text"
-            "image"
-          ];
 
           samplingParams = {
             temperature = 1.0;
@@ -49,12 +46,6 @@ let
           };
         };
 
-        "inkling-2-mini" = {
-          input = [
-            "text"
-            "image"
-          ];
-        };
       };
     };
   };
