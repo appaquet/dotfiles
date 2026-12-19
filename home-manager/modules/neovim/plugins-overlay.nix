@@ -3,12 +3,12 @@ final: prev: {
     # https://github.com/zbirenbaum/copilot.lua
     copilot-lua = prev.vimUtils.buildVimPlugin {
       pname = "copilot.lua";
-      version = "aef4a6a7a97d";
+      version = "7eb62241188f";
       src = prev.fetchFromGitHub {
         owner = "zbirenbaum";
         repo = "copilot.lua";
-        rev = "aef4a6a7a97df9bfc66bb3f2593d87aabdb3c79c";
-        sha256 = "sha256-Mth7rIC4TbZx+oPaCsBu1zdEzUDynCoMBPOcW+fAhLs=";
+        rev = "7eb62241188f9145a7e39fe8d1624c8c68c5bcda";
+        sha256 = "sha256-k/DPT9V5UWJRMfJEHBeuv9+LqJoNHFEUVNiAfXnZzZE=";
       };
       meta.homepage = "https://github.com/zbirenbaum/copilot.lua/";
       meta.hydraPlatforms = [ ];
@@ -17,12 +17,12 @@ final: prev: {
     # https://github.com/dlyongemallo/diffview-plus.nvim
     diffview-nvim = prev.vimUtils.buildVimPlugin {
       pname = "diffview-nvim";
-      version = "178e423f6efd";
+      version = "1b6da475fb7d";
       src = prev.fetchFromGitHub {
         owner = "dlyongemallo";
         repo = "diffview-plus.nvim";
-        rev = "178e423f6efd8cce37b0bb3b3fb9ffc28816d52e";
-        sha256 = "sha256-1o4gdhY87C2JaeAgVQDI8j33Buk8g7h7QtgvEsJLj1c=";
+        rev = "1b6da475fb7dc37f3182b2f9491de0d2c49dcfc1";
+        sha256 = "sha256-FYUK0PPQC3vBDDAbdWdj8Qr2dtOZfikAdeAOi3hVwmI=";
       };
       doCheck = false;
       meta.homepage = "https://github.com/dlyongemallo/diffview-plus.nvim/";
