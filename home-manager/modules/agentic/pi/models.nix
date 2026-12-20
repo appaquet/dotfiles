@@ -53,6 +53,7 @@ let
   # Ordered preference for the local preset: the first model deskapp serves
   # wins; `/scope-model` pins another served model at runtime.
   localModels = [
+    "deskapp/muse-glimmer-1.5-30b"
     "deskapp/qwen4-35b-a3b"
     "deskapp/inkling-2-mini"
   ];
