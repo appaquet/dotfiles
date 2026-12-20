@@ -99,6 +99,7 @@ type SessionEntry = {
 type TestContext = {
   model: { provider: string; id: string };
   thinkingLevel: string;
+  mode: "tui" | "print" | "rpc" | "json";
   hasUI: boolean;
   cwd: string;
   modelRegistry: TestRegistry;
@@ -171,6 +172,11 @@ class TestRegistry {
     };
     this.lastRegistryStream = stream;
     return stream;
+  }
+
+  async getProviderAuth(provider: string): Promise<{ auth: { apiKey?: string } } | undefined> {
+    const apiKey = await this.getApiKeyForProvider(provider);
+    return apiKey === undefined ? undefined : { auth: { apiKey } };
   }
 
   async getApiKeyForProvider(provider: string): Promise<string | undefined> {
@@ -254,6 +260,8 @@ type ScopeEntryNotice = {
 type Harness = {
   registry: TestRegistry;
   factoryConfig?: ProviderConfig;
+  factory: (pi: unknown) => void;
+  shutdown: () => void;
   sessionStart: SessionStartHandler;
   startSession: () => Promise<void>;
   ctx: TestContext;
@@ -339,7 +347,7 @@ mock.module("../lib/fuzzy-selector.ts", () => ({
     query: string,
   ) =>
     query
-      ? nativeFuzzyFilter(items, query, (item) =>
+      ? nativeFuzzyFilter(items, query, (item: (typeof items)[number]) =>
           [item.value, item.label ?? "", item.description ?? ""]
             .filter(Boolean)
             .join(" "),
@@ -365,6 +373,15 @@ mock.module("../lib/fuzzy-selector.ts", () => ({
   },
 }));
 
+// Native helpers call streamFn for each attempt with their own routing ID.
+async function summaryAttempt(model: Model, streamFn: ProviderConfig["streamSimple"], signal: AbortSignal) {
+  if (!streamFn) return;
+  const response = await streamFn(model, {} as TestContext, {
+    signal, sessionId: "summary-route", cacheRetention: "none",
+  }).result();
+  if (typeof response !== "string") throw new Error(response.errorMessage);
+}
+
 mock.module("@earendil-works/pi-coding-agent", () => ({
   getAgentDir: () => agentDir,
   SettingsManager: {
@@ -379,11 +396,13 @@ mock.module("@earendil-works/pi-coding-agent", () => ({
   compact: async (...args: any[]) => {
     compactCalls.push(args);
     if (compactFailure) throw compactFailure;
+    await summaryAttempt(args[1], args[7], args[5]);
     return compactResult;
   },
   generateBranchSummary: async (...args: any[]) => {
     treeCalls.push(args);
     if (treeFailure) throw treeFailure;
+    await summaryAttempt(args[1].model, args[1].streamFn, args[1].signal);
     return treeResult;
   },
 }));
@@ -396,11 +415,7 @@ beforeEach(() => {
   delete process.env.PI_SCOPE_LOG;
   delete process.env.PI_SCOPE_SUMMARY_COMPACTION;
   delete (globalThis as Record<string, unknown>).__PI_SCOPE_SEQ__;
-  (globalThis as Record<string, unknown>).activePreset = "codex";
-  delete (globalThis as Record<string, unknown>).followModel;
-  delete (globalThis as Record<string, unknown>).modelPins;
-  (globalThis as Record<string, unknown>).upgradedPreset = undefined;
-  (globalThis as Record<string, unknown>).rewriteDisabled = false;
+  delete (globalThis as any).__PI_SCOPE_OWNER__;
   compactCalls = [];
   treeCalls = [];
   apiStreamCalls = [];
@@ -450,6 +465,9 @@ async function createHarness(
     sessionEntries?: SessionEntry[];
     deferSessionStart?: boolean;
     parentSession?: string;
+    mode?: TestContext["mode"];
+    factory?: Harness["factory"];
+    reason?: string;
   } = {},
 ): Promise<Harness> {
   writeFileSync(
@@ -491,7 +509,12 @@ async function createHarness(
     handler: ScopeShortcut;
   }> = [];
   const summaryHandlers: Record<string, SummaryHandler[]> = {};
+  const mode = options.mode ?? (options.parentSession ? "print" : "tui");
+  const factory = options.factory ??
+    (await import(`./scope-provider.ts?${crypto.randomUUID()}`)).default;
   const harness: Harness = {
+    factory,
+    shutdown: () => {},
     registry,
     sessionStart: async () => {
       throw new Error("scope session_start handler was not registered");
@@ -508,7 +531,8 @@ async function createHarness(
     ctx: {
       model: { provider: "scoped", id: "main" },
       thinkingLevel: "medium",
-      hasUI: true,
+      mode,
+      hasUI: mode === "tui" || mode === "rpc",
       cwd: testDir,
       modelRegistry: registry,
       sessionManager: {
@@ -557,7 +581,7 @@ async function createHarness(
       if (provider !== "scoped")
         throw new Error(`unexpected provider ${provider}`);
       if (
-        (registration.models?.length ?? 0) > 0 &&
+        registration.models?.length &&
         !registration.baseUrl &&
         !registration.models.every((model: any) => model.baseUrl)
       )
@@ -577,6 +601,7 @@ async function createHarness(
         | ((event: { payload: Record<string, unknown> }) => void),
     ) => {
       harness.registeredEvents.push(event);
+      if (event === "session_shutdown") harness.shutdown = handler as () => void;
       if (event === "session_start")
         sessionStart = handler as SessionStartHandler;
       if (event === "before_agent_start")
@@ -643,8 +668,7 @@ async function createHarness(
 
   (harness.ctx as any).__selectorCalls = selectorCalls;
 
-  const module = await import(`./scope-provider.ts?${crypto.randomUUID()}`);
-  module.default(pi);
+  factory(pi);
   harness.factoryConfig = cloneProviderConfig(
     registry.getRegisteredProviderConfig("scoped"),
   );
@@ -656,7 +680,7 @@ async function createHarness(
       throw new Error("model_select handler was not registered");
     modelSelect(event, ctx);
   };
-  harness.startSession = () => harness.sessionStart({}, harness.ctx);
+  harness.startSession = () => harness.sessionStart({ reason: options.reason ?? "startup" }, harness.ctx);
   harness.beforeAgentStart = () => beforeAgentStart?.(undefined, harness.ctx);
   harness.compact = compact;
   harness.command = command;
@@ -822,8 +846,12 @@ function scopedNames(harness: Harness): Record<string, string> {
   );
 }
 
+function ownerChoices(): Record<string, unknown> {
+  return (globalThis as any).__PI_SCOPE_OWNER__;
+}
+
 function processState(): Record<string, unknown> {
-  const globals = globalThis as Record<string, unknown>;
+  const globals = ownerChoices();
   return {
     activePreset: globals.activePreset,
     upgradedPreset: globals.upgradedPreset,
@@ -840,6 +868,21 @@ function modelIdentity(model: Model | undefined):
     name: model.name,
   };
 }
+
+test("diagnostic log failures never interrupt setup, switching or dispatch", async () => {
+  process.env.PI_SCOPE_LOG = testDir; // A directory cannot be appended to.
+  const h = await createHarness(shortcutPresets, { models: markerModels() });
+  await h.command("local", h.ctx);
+  expect(await resolvedTarget(h, "main")).toBe("next/next-main");
+  h.registry.apiKeys.set("old", undefined);
+  await h.command("codex", h.ctx);
+  expect(h.entries.at(-1)?.data.text).toContain("no credentials resolved for old/old-main");
+
+  const log = join(testDir, "debug.log");
+  process.env.PI_SCOPE_LOG = log;
+  expect(await resolvedTarget(h, "main")).toBe("next/next-main");
+  expect(readFileSync(log, "utf8")).toContain("scoped/main -> next/next-main");
+});
 
 test("registers the fixed scope selection shortcut", async () => {
   const harness = await createHarness(shortcutPresets, {
@@ -885,7 +928,7 @@ test("scope shortcut cancellation keeps the current scope unchanged", async () =
   expect(harness.statuses).toEqual([{ key: "scope", value: "scope:codex" }]);
   expect(harness.entries).toEqual([]);
   expect(harness.messages).toEqual([]);
-  expect((globalThis as Record<string, unknown>).activePreset).toBe("codex");
+  expect(ownerChoices().activePreset).toBe("codex");
 });
 
 test("scope shortcut selecting the current preset preserves no-op feedback", async () => {
@@ -974,8 +1017,8 @@ test("scope shortcut opens configured order and switches only after selection", 
   );
   expect(harness.ctx.model).toEqual({ provider: "scoped", id: "main" });
   expect(harness.ctx.thinkingLevel).toBe("high");
-  expect((globalThis as Record<string, unknown>).activePreset).toBe("local");
-  expect((globalThis as Record<string, unknown>).upgradedPreset).toBe("local");
+  expect(ownerChoices().activePreset).toBe("local");
+  expect(ownerChoices().upgradedPreset).toBe("local");
   expect(harness.statuses).toEqual([
     { key: "scope", value: "scope:codex" },
     { key: "scope", value: "scope:local" },
@@ -1004,8 +1047,8 @@ test("scope shortcut opens configured order and switches only after selection", 
   );
   expect(harness.ctx.model).toEqual({ provider: "scoped", id: "main" });
   expect(harness.ctx.thinkingLevel).toBe("medium");
-  expect((globalThis as Record<string, unknown>).activePreset).toBe("codex");
-  expect((globalThis as Record<string, unknown>).upgradedPreset).toBe("codex");
+  expect(ownerChoices().activePreset).toBe("codex");
+  expect(ownerChoices().upgradedPreset).toBe("codex");
   expect(harness.statuses).toEqual([
     { key: "scope", value: "scope:codex" },
     { key: "scope", value: "scope:local" },
@@ -1055,8 +1098,8 @@ test("a failed shortcut scope selection keeps the existing transaction rollback"
   );
   expect(harness.ctx.model).toEqual({ provider: "scoped", id: "main" });
   expect(harness.ctx.thinkingLevel).toBe("medium");
-  expect((globalThis as Record<string, unknown>).activePreset).toBe("codex");
-  expect((globalThis as Record<string, unknown>).upgradedPreset).toBe("codex");
+  expect(ownerChoices().activePreset).toBe("codex");
+  expect(ownerChoices().upgradedPreset).toBe("codex");
   expect(harness.statuses).toEqual([{ key: "scope", value: "scope:codex" }]);
   await expect(scopedStream(harness)).resolves.toBe("old-stream");
   expect(harness.entries).toEqual([
@@ -1114,10 +1157,7 @@ test("persists an explicit launch scope and restores its concrete mappings", asy
       },
     },
   };
-  const globals = globalThis as Record<string, unknown>;
   process.env.PI_SCOPE = "go";
-  globals.activePreset = undefined;
-  globals.upgradedPreset = undefined;
   const launched = await createHarness(config, {
     models: [
       target("old", "old-main", "Codex model"),
@@ -1132,8 +1172,6 @@ test("persists an explicit launch scope and restores its concrete mappings", asy
   ]);
 
   delete process.env.PI_SCOPE;
-  globals.activePreset = undefined;
-  globals.upgradedPreset = undefined;
   const restored = await createHarness(config, {
     models: [
       target("old", "old-main", "Codex model"),
@@ -1152,9 +1190,6 @@ test("persists an explicit launch scope and restores its concrete mappings", asy
 
 test("resolves the implicit no-env Go default without persisting it", async () => {
   delete process.env.PI_SCOPE;
-  const globals = globalThis as Record<string, unknown>;
-  globals.activePreset = undefined;
-  globals.upgradedPreset = undefined;
   const harness = await createHarness(defaultPresets, {
     models: [
       target("old", "old-main", "Cloud main model"),
@@ -1185,9 +1220,6 @@ test("restores the latest valid persisted preset into concrete main and mid targ
       },
     },
   };
-  const globals = globalThis as Record<string, unknown>;
-  globals.activePreset = "codex";
-  globals.upgradedPreset = undefined;
   const logFile = join(testDir, "scope.log");
   process.env.PI_SCOPE_LOG = logFile;
   const harness = await createHarness(config, {
@@ -1296,10 +1328,6 @@ test("resolves scoped/main in each fresh registry before session_start", async (
   ] as const;
 
   for (const scenario of cases) {
-    const globals = globalThis as Record<string, unknown>;
-    globals.activePreset = "codex";
-    globals.upgradedPreset = undefined;
-    globals.rewriteDisabled = false;
 
     const first = await createHarness(shortcutPresets, {
       models: [
@@ -1321,6 +1349,7 @@ test("resolves scoped/main in each fresh registry before session_start", async (
     });
 
     const second = await createHarness(shortcutPresets, {
+      mode: "print",
       models: [
         target("old", "old-main", "Cloud main model"),
         target("next", "next-main", "Local main model"),
@@ -1358,10 +1387,6 @@ test("resolves scoped/main in each fresh registry before session_start", async (
 });
 
 test("resolves scoped/main when the concrete target uses a non-openai-completions api", async () => {
-  const globals = globalThis as Record<string, unknown>;
-  globals.activePreset = "local";
-  globals.upgradedPreset = undefined;
-  globals.rewriteDisabled = false;
 
   const harness = await createHarness(shortcutPresets, {
     models: [
@@ -1542,9 +1567,9 @@ test("a UI selection uses configured order and the transactional switch path", a
   ]);
   expect(harness.ctx.model).toEqual({ provider: "scoped", id: "main" });
   expect(harness.ctx.thinkingLevel).toBe("high");
-  expect((globalThis as Record<string, unknown>).activePreset).toBe("local");
-  expect((globalThis as Record<string, unknown>).upgradedPreset).toBe("local");
-  expect((globalThis as Record<string, unknown>).rewriteDisabled).toBe(false);
+  expect(ownerChoices().activePreset).toBe("local");
+  expect(ownerChoices().upgradedPreset).toBe("local");
+  expect(ownerChoices().rewriteDisabled).toBe(false);
   expect(harness.registry.find("scoped", "main")).toMatchObject({
     provider: "scoped",
     id: "main",
@@ -1610,9 +1635,9 @@ test("cancelling the UI selector is a complete no-op", async () => {
   const beforeEntries = [...harness.entries];
   const beforeStream = await scopedStream(harness);
   const beforeProcess = {
-    activePreset: (globalThis as Record<string, unknown>).activePreset,
-    upgradedPreset: (globalThis as Record<string, unknown>).upgradedPreset,
-    rewriteDisabled: (globalThis as Record<string, unknown>).rewriteDisabled,
+    activePreset: ownerChoices().activePreset,
+    upgradedPreset: ownerChoices().upgradedPreset,
+    rewriteDisabled: ownerChoices().rewriteDisabled,
   };
 
   await harness.command("", harness.ctx);
@@ -1639,9 +1664,9 @@ test("cancelling the UI selector is a complete no-op", async () => {
     model: { provider: "old", id: "old-main" },
   });
   expect({
-    activePreset: (globalThis as Record<string, unknown>).activePreset,
-    upgradedPreset: (globalThis as Record<string, unknown>).upgradedPreset,
-    rewriteDisabled: (globalThis as Record<string, unknown>).rewriteDisabled,
+    activePreset: ownerChoices().activePreset,
+    upgradedPreset: ownerChoices().upgradedPreset,
+    rewriteDisabled: ownerChoices().rewriteDisabled,
   }).toEqual(beforeProcess);
 });
 
@@ -1828,6 +1853,15 @@ test("an unresolvable target rolls back to the previous provider and alias table
   );
 });
 
+test("rejected persistence restores the visible preset as well as routing", async () => {
+  const h = await createHarness(shortcutPresets, { models: markerModels() });
+  h.appendEntryFailure = new Error("session storage unavailable");
+  await expect(h.command("local", h.ctx)).rejects.toThrow("session storage unavailable");
+  expect(h.statuses.at(-1)?.value).toBe("scope:codex");
+  expect(await resolvedTarget(h, "main")).toBe("old/old-main");
+  expect(ownerChoices().activePreset).toBe("codex");
+});
+
 test("a failed registry rollback disables alias resolution and requires a restart", async () => {
   const harness = await createHarness(presets, {
     models: [
@@ -1922,10 +1956,8 @@ test("scoped streamSimple delegates parent and child aliases to exact concrete t
   await expect(scopedStream(harness, "junior")).resolves.toBe("old-stream");
 
   const [mainCall, juniorCall] = harness.registry.providerStreamCalls;
-  expect(mainCall?.model).toBe(harness.registry.find("old", "old-main"));
-  expect(juniorCall?.model).toBe(
-    harness.registry.find("old", "old-junior"),
-  );
+  expect(harness.registry.find("old", "old-main")).toBe(mainCall.model);
+  expect(harness.registry.find("old", "old-junior")).toBe(juniorCall.model);
   expect(mainCall).toMatchObject({ provider: "old" });
   expect(mainCall?.context).toBe(harness.ctx);
   expect(mainCall?.options).not.toBe(mainOptions);
@@ -2089,16 +2121,83 @@ test("scoped delegation returns the registry stream intact and forwards cancella
   const controller = new AbortController();
   const stream = scopedStreamHook(harness, "main", { signal: controller.signal });
 
-  expect(stream).toBe(harness.registry.lastRegistryStream);
+  expect(harness.registry.lastRegistryStream).toBe(stream);
   expect(harness.registry.registryStreamCalls[0]?.options.signal).toBe(controller.signal);
   controller.abort(new Error("cancelled by caller"));
   finishAuth.resolve({ ok: true, apiKey: "unused-after-abort" });
-  const result = { stopReason: "aborted", errorMessage: "cancelled by caller" };
+  const result: TestStreamError = { stopReason: "aborted", errorMessage: "cancelled by caller" };
   await expect(stream.result()).resolves.toEqual(result);
   const events = [];
   for await (const event of stream) events.push(event);
   expect(events).toEqual([{ type: "error", reason: "aborted", error: result }]);
   expect(harness.registry.providerStreamCalls).toEqual([]);
+});
+
+test("startup keeps stubs on missing or throwing remap provider resolution", async () => {
+  for (const lookup of [undefined, async () => { throw new Error("offline"); }]) {
+    const harness = await createHarness({
+      codex: {
+        ...presets.codex,
+        remap: { ...presets.codex.remap, "scoped/mid": { model: "next/next-main" } },
+      },
+    }, { models: markerModels(), apiKeys: { next: lookup } });
+    expect(harness.registry.getRegisteredProviderConfig("scoped")).toEqual(harness.factoryConfig);
+    expect(harness.entries.at(-1)?.data.text).toContain(lookup ? "next (offline)" : "next (not configured)");
+  }
+});
+
+test("reselecting after failed startup retries until the preset is usable", async () => {
+  launchOnLocal();
+  const h = await createHarness(promptPresets, {
+    models: markerModels(), apiKeys: { next: undefined },
+  });
+  await h.command("local", h.ctx);
+  expect(h.entries.at(-1)?.data.text).toContain("no credentials");
+  expect(h.sessionEntries.filter(e => e.customType === "scope-provider-state")).toEqual([]);
+  h.registry.apiKeys.set("next", "recovered");
+  h.selection = "local";
+  await h.shortcuts[0].handler(h.ctx);
+  await expect(scopedStream(h)).resolves.toBe("next-stream");
+  expect(h.statuses).toEqual([{ key: "scope", value: "scope:local" }]);
+  expect(h.beforeAgentStart()).toEqual(promptMessage(PROMPT_ENABLE));
+  await h.command("local", h.ctx);
+  expect(h.entries.at(-1)?.data.text).toBe('already on preset "local"');
+  expect(h.beforeAgentStart()).toBeUndefined();
+});
+
+test("same preset can recover a missing model through the direct command", async () => {
+  const h = await createHarness(shortcutPresets);
+  h.registry.models.set("old/old-main", target("old", "old-main", "Main"));
+  h.ctx.thinkingLevel = "low";
+  await h.command("codex", h.ctx);
+  expect(h.ctx.thinkingLevel).toBe("medium");
+  await expect(scopedStream(h)).resolves.toBe("old-stream");
+});
+
+test("compatibility headers cannot make an unconfigured remap usable", async () => {
+  const config = {
+    ...presets,
+    mixed: {
+      ...presets.codex,
+      remap: { ...presets.codex.remap, "scoped/junior": { model: "extra/child" } },
+    },
+  };
+  const harness = await createHarness(config, {
+    models: [target("old", "old-main", "Main"), target("extra", "child", "Child")],
+    apiKeys: { extra: undefined },
+    requestAuth: { "extra/child": { ok: true, headers: undefined } },
+  });
+  await harness.command("mixed", harness.ctx);
+  expect(harness.entries.at(-1)?.data.text).toContain("extra (not configured)");
+  expect(harness.statuses).toEqual([{ key: "scope", value: "scope:codex" }]);
+  await expect(scopedStream(harness)).resolves.toBe("old-stream");
+
+  // A resolved provider need not return a literal API key.
+  const resolve = harness.registry.getProviderAuth.bind(harness.registry);
+  harness.registry.getProviderAuth = async provider =>
+    provider === "extra" ? { auth: {} } : resolve(provider);
+  await harness.command("mixed", harness.ctx);
+  expect(harness.statuses.at(-1)?.value).toBe("scope:mixed");
 });
 
 test("a remap-only target without credentials fails registration with a clear error", async () => {
@@ -2120,7 +2219,7 @@ test("a remap-only target without credentials fails registration with a clear er
 
   expect(harness.registry.getRegisteredProviderConfig("scoped")).toEqual(harness.factoryConfig);
   expect(harness.entries.at(-1)?.data).toEqual({
-    text: 'scope: ERROR — preset "codex" could not resolve target credentials: golang (no key); scoped provider registration was not changed. Check the provider credentials and restart the session.',
+    text: 'scope: ERROR — preset "codex" could not resolve target credentials: golang (no key); scoped provider registration was not changed. Check the provider credentials and reselect the preset with /scope.',
     error: true,
   });
   expect(harness.statuses).toEqual([]);
@@ -2151,7 +2250,7 @@ test("the PI_SCOPE_REWRITE kill switch fails closed", async () => {
 });
 
 test("a target preset pointing at the scoped provider rejects as a cycle", async () => {
-  (globalThis as Record<string, unknown>).activePreset = "cyclic";
+  process.env.PI_SCOPE = "cyclic";
   const harness = await createHarness(
     { cyclic: { main: { model: "scoped/main" }, remap: {} } },
   );
@@ -2240,20 +2339,40 @@ test("passes native compaction state and exact concrete request configuration th
   );
 
   expect(result).toEqual({ compaction: compactResult });
+  expect(lastTargetCall(harness)).toMatchObject({
+    model: { ...concrete, baseUrl: "https://resolved.test/v1" },
+    options: { apiKey: "resolved-key", headers: { "x-auth": "resolved" }, env: { AUTH_ENV: "resolved" } },
+  });
   expect(compactCalls).toEqual([
     [
       preparation,
-      { ...concrete, baseUrl: "https://resolved.test/v1" },
-      "resolved-key",
-      { "x-auth": "resolved" },
+      concrete,
+      undefined,
+      undefined,
       "focus on decisions",
       controller.signal,
       "high",
+      expect.any(Function),
       undefined,
-      { AUTH_ENV: "resolved" },
       { enabled: true, maxRetries: 3, baseDelayMs: 2000 },
     ],
   ]);
+});
+
+test("summary attempts rotate credentials and keep Pi's routing options", async () => {
+  const h = await createListHarness(["qwen"]);
+  const signal = new AbortController().signal;
+  const event = { preparation: { userWantsSummary: true, entriesToSummarize: [{}] }, signal };
+  await h.summaryHandlers.session_before_tree[0](event, h.ctx);
+  const options = treeCalls[0][1];
+  expect(options.thinkingLevel).toBe("off");
+  h.registry.requestAuth.set("desk/qwen", async () => ({ ok: true, apiKey: "rotated" }));
+  await summaryAttempt(options.model, options.streamFn, signal);
+  expect(h.registry.providerStreamCalls.map(c => c.options)).toEqual(
+    ["desk-summary-key", "rotated"].map(apiKey => ({
+      apiKey, signal, sessionId: "summary-route", cacheRetention: "none",
+    })),
+  );
 });
 
 test("passes branch instructions, reserve, retry, usage and file details through native generation", async () => {
@@ -2290,9 +2409,8 @@ test("passes branch instructions, reserve, retry, usage and file details through
       entries,
       {
         model: concrete,
-        apiKey: "tree-key",
-        headers: { "x-tree": "yes" },
-        env: { TREE_ENV: "yes" },
+        thinkingLevel: "low",
+        streamFn: expect.any(Function),
         signal,
         customInstructions: "tree focus",
         replaceInstructions: true,
@@ -2301,6 +2419,9 @@ test("passes branch instructions, reserve, retry, usage and file details through
       },
     ],
   ]);
+  expect(lastTargetCall(harness)?.options).toMatchObject({
+    apiKey: "tree-key", headers: { "x-tree": "yes" }, env: { TREE_ENV: "yes" },
+  });
   expect(result).toEqual({
     summary: {
       summary: "branch summary",
@@ -2372,7 +2493,7 @@ test("compaction and branch summaries use the dedicated summary target, not the 
   );
   expect(compactCalls).toHaveLength(1);
   expect(compactCalls[0][1]).toEqual(summaryModel);
-  expect(compactCalls[0][2]).toBe("summary-key");
+  expect(lastTargetCall(harness)?.options).toMatchObject({ apiKey: "summary-key" });
   expect(compactCalls[0][6]).toBe("low");
 
   // Branch summaries use the same dedicated summary model and credentials.
@@ -2385,7 +2506,7 @@ test("compaction and branch summaries use the dedicated summary target, not the 
   );
   expect(treeCalls).toHaveLength(1);
   expect(treeCalls[0][1].model).toEqual(summaryModel);
-  expect(treeCalls[0][1].apiKey).toBe("summary-key");
+  expect(lastTargetCall(harness)?.options).toMatchObject({ apiKey: "summary-key" });
 });
 
 test("compaction yields by default so cached-compaction can use the session's cached prompt", async () => {
@@ -2532,7 +2653,7 @@ test("summaries observe only committed targets across deferred failure and succe
 
   expect(compactCalls).toHaveLength(1);
   expect(compactCalls[0][1]).toEqual(oldModel);
-  expect(compactCalls[0][2]).toBe("old-summary-key");
+  expect(lastTargetCall(harness)?.options).toMatchObject({ apiKey: "old-summary-key" });
   rejectCredential(new Error("credential lookup failed"));
   await switching;
   expect(harness.entries.at(-1)?.data.text).toContain(
@@ -2550,7 +2671,7 @@ test("summaries observe only committed targets across deferred failure and succe
 
   expect(compactCalls).toHaveLength(2);
   expect(compactCalls[1][1]).toEqual(nextModel);
-  expect(compactCalls[1][2]).toBe("next-summary-key");
+  expect(lastTargetCall(harness)?.options).toMatchObject({ apiKey: "next-summary-key" });
   await expect(scopedStream(harness)).resolves.toBe("next-stream");
   expect(lastTargetCall(harness)).toMatchObject({
     provider: "next",
@@ -2592,7 +2713,7 @@ test("an in-flight summary keeps its target and thinking level across a scope sw
   await inFlight;
 
   expect(compactCalls[0][1]).toEqual(oldModel);
-  expect(compactCalls[0][2]).toBe("old-summary-key");
+  expect(lastTargetCall(harness)?.options).toMatchObject({ apiKey: "old-summary-key" });
   expect(compactCalls[0][6]).toBe("medium");
 });
 
@@ -2615,7 +2736,7 @@ test("reports auth and generation failures and cancels without alias fallback", 
       authHarness.ctx,
     ),
   ).resolves.toEqual({ cancel: true });
-  expect(compactCalls).toEqual([]);
+  expect(authHarness.registry.providerStreamCalls).toEqual([]);
   expect(authHarness.entries.at(-1)?.data).toEqual({
     text: "scope: ERROR — compaction with old/old-main failed: credential expired. Check the target model and credentials, then retry.",
     error: true,
@@ -2628,7 +2749,7 @@ test("reports auth and generation failures and cancels without alias fallback", 
       authHarness.ctx,
     ),
   ).resolves.toEqual({ cancel: true });
-  expect(compactCalls).toEqual([]);
+  expect(authHarness.registry.providerStreamCalls).toEqual([]);
   // The entry sink failure is swallowed: no second compaction notice is
   // recorded on top of the session and first-attempt entries.
   expect(authHarness.entries).toHaveLength(2);
@@ -2720,7 +2841,7 @@ const goPresets: ScopeConfig = {
 };
 
 async function goHarness(summaryAuth?: RequestAuth) {
-  (globalThis as Record<string, unknown>).activePreset = "go";
+  process.env.PI_SCOPE = "go";
   return createHarness(
     goPresets,
     {
@@ -2751,7 +2872,7 @@ test("scoped OpenCode completions carry the conversation session id", async () =
 });
 
 test("the target receives semantic session identity without inheriting scoped headers", async () => {
-  (globalThis as Record<string, unknown>).activePreset = "codex";
+  process.env.PI_SCOPE = "codex";
   const mainModel = target("old", "old-main", "Cloud main model");
   const harness = await createHarness(presets, {
     models: [mainModel],
@@ -2828,9 +2949,12 @@ test("summary requests leave identity and headers to Pi", async () => {
 
   expect(compactCalls).toHaveLength(1);
   expect(compactCalls[0]).toHaveLength(10);
-  expect(compactCalls[0][3]).toEqual({ "x-auth": "resolved" });
+  expect(compactCalls[0][3]).toBeUndefined();
   expect(treeCalls).toHaveLength(1);
-  expect(treeCalls[0][1].headers).toEqual({ "x-auth": "resolved" });
+  expect(treeCalls[0][1].headers).toBeUndefined();
+  expect(harness.registry.providerStreamCalls.map(c => c.options)).toEqual(
+    [0, 1].map(() => expect.objectContaining({ headers: { "x-auth": "resolved" }, sessionId: "summary-route" })),
+  );
   expect(treeCalls[0][1]).not.toHaveProperty("sessionId");
 });
 
@@ -2940,7 +3064,7 @@ test("only top-level concrete selections update the followed model", async () =>
     { type: "model_select", model: nextMain, previousModel: undefined, source: "set" },
     main.ctx,
   );
-  expect((globalThis as Record<string, unknown>).followModel).toEqual({
+  expect(ownerChoices().followModel).toEqual({
     provider: "next",
     id: "next-main",
   });
@@ -2954,13 +3078,13 @@ test("only top-level concrete selections update the followed model", async () =>
     },
     main.ctx,
   );
-  expect((globalThis as Record<string, unknown>).followModel).toEqual({
+  expect(ownerChoices().followModel).toEqual({
     provider: "next",
     id: "next-main",
   });
 
   main.modelSelect({ type: "model_select" }, main.ctx);
-  expect((globalThis as Record<string, unknown>).followModel).toEqual({
+  expect(ownerChoices().followModel).toEqual({
     provider: "next",
     id: "next-main",
   });
@@ -2973,7 +3097,7 @@ test("only top-level concrete selections update the followed model", async () =>
     { type: "model_select", model: oldJunior, previousModel: undefined, source: "restore" },
     child.ctx,
   );
-  expect((globalThis as Record<string, unknown>).followModel).toEqual({
+  expect(ownerChoices().followModel).toEqual({
     provider: "next",
     id: "next-main",
   });
@@ -3074,6 +3198,7 @@ test("compaction and branch summaries use the followed model in none scope", asy
   );
   expect(treeCalls).toHaveLength(1);
   expect(treeCalls[0][1].model).toEqual(followed);
+  expect(treeCalls[0][1].thinkingLevel).toBe("medium");
 });
 
 test("summaries cancel with a clear notice when none scope has no followed model", async () => {
@@ -3142,7 +3267,7 @@ test("/scope none unscopes a scoped/main session to the concrete model in use", 
 
   expect(harness.setModelCalls).toEqual([oldMain]);
   expect(harness.ctx.model).toEqual(oldMain);
-  expect((globalThis as Record<string, unknown>).followModel).toEqual({
+  expect(ownerChoices().followModel).toEqual({
     provider: "old",
     id: "old-main",
   });
@@ -3166,7 +3291,7 @@ test("/scope none keeps an already-concrete session model and follows it", async
   await harness.command("none", harness.ctx);
 
   expect(harness.setModelCalls).toEqual([]);
-  expect((globalThis as Record<string, unknown>).followModel).toEqual({
+  expect(ownerChoices().followModel).toEqual({
     provider: "next",
     id: "next-main",
   });
@@ -3299,10 +3424,7 @@ async function createPromptHarness(
 // Launch the session directly on the `local` preset so the prompt is armed by
 // session start rather than by a switch.
 function launchOnLocal(): void {
-  const globals = globalThis as Record<string, unknown>;
   process.env.PI_SCOPE = "local";
-  globals.activePreset = undefined;
-  globals.upgradedPreset = undefined;
 }
 
 function promptMessage(content: string) {
@@ -3426,6 +3548,7 @@ test("arms the active preset's enable prompt on session start", async () => {
 
 test("never arms the prompt in a sub-agent session", async () => {
   launchOnLocal();
+  await createPromptHarness();
   const harness = await createPromptHarness({
     parentSession: "/tmp/parent-session.jsonl",
   });
@@ -3433,6 +3556,23 @@ test("never arms the prompt in a sub-agent session", async () => {
   expect(harness.beforeAgentStart()).toBeUndefined();
   await harness.command("codex", harness.ctx);
   expect(harness.beforeAgentStart()).toBeUndefined();
+});
+
+test("compaction preserves the pending disable and optional enable exactly once", async () => {
+  for (const entering of ["codex", "go"]) {
+    launchOnLocal();
+    const h = await createPromptHarness({}, {
+      ...promptPresets,
+      go: { ...promptPresets.go, prompt: { enable: OTHER_ENABLE } },
+    });
+    expect(h.beforeAgentStart()).toEqual(promptMessage(PROMPT_ENABLE));
+    await h.command(entering, h.ctx);
+    h.compact();
+    h.compact();
+    const expected = entering === "go" ? PROMPT_DISABLE + "\n\n" + OTHER_ENABLE : PROMPT_DISABLE;
+    expect(h.beforeAgentStart()).toEqual(promptMessage(expected));
+    expect(h.beforeAgentStart()).toBeUndefined();
+  }
 });
 
 test("re-arms the active preset's prompt after compaction", async () => {
@@ -3624,12 +3764,142 @@ test("/scope-model pins list entries to any served model and keeps role thinking
   });
 });
 
+test("independent owners do not inherit pins or a previous none selection", async () => {
+  const first = await createListHarness(["qwen", "gemma"]);
+  await first.modelCommand("desk/gemma", first.ctx);
+  first.shutdown();
+  const second = await createListHarness(["qwen", "gemma"], { reason: "resume" });
+  expect(await resolvedTarget(second, "main")).toBe("desk/qwen");
+  await second.command("none", second.ctx);
+  second.shutdown();
+  const third = await createHarness({}, {
+    mode: "print",
+    sessionEntries: [{ type: "custom", customType: "scope-provider-state", data: { preset: "none" } }],
+  });
+  await expect(scopedStream(third)).rejects.toThrow(/no selected model/);
+});
+
+test("forks and reopened forks remain owners regardless of ancestry", async () => {
+  for (const reason of ["fork", "resume", "startup", "reload"]) {
+    const fork = await createListHarness(["qwen", "gemma"], {
+      parentSession: "original.jsonl", mode: "tui", reason,
+      sessionEntries: [{ type: "custom", customType: "scope-model-pins", data: { pins: { local: "desk/gemma" } } }],
+    });
+    expect(await resolvedTarget(fork, "main")).toBe("desk/gemma");
+    expect(fork.registry.refreshCalls).toHaveLength(1);
+    await fork.command("none", fork.ctx);
+    fork.modelSelect({ model: target("desk", "qwen", "Desk qwen") }, fork.ctx);
+    expect(await resolvedTarget(fork, "mid")).toBe("desk/qwen");
+    fork.shutdown();
+  }
+});
+
+test("a headless owner retains its pin through nested and late child shutdowns", async () => {
+  const parent = await createListHarness(["qwen", "gemma"], { mode: "print" });
+  await parent.modelCommand("desk/gemma", parent.ctx);
+  const child = await createListHarness(["qwen", "gemma"], { mode: "print" });
+  const nested = await createListHarness(["qwen", "gemma"], { mode: "print" });
+  expect(await resolvedTarget(nested, "mid")).toBe("desk/gemma");
+  expect(nested.registry.refreshCalls).toEqual([]);
+  parent.shutdown();
+
+  const replacement = await createListHarness(["qwen", "gemma"], { mode: "print" });
+  child.shutdown();
+  nested.shutdown();
+  expect(await resolvedTarget(replacement, "mid")).toBe("desk/qwen");
+  const newChild = await createListHarness(["qwen", "gemma"], { mode: "print" });
+  expect(newChild.registry.refreshCalls).toEqual([]);
+});
+
+test("a cached factory keeps the parent's registry, prompt and identity separate from a child", async () => {
+  launchOnLocal();
+  const parent = await createHarness(promptPresets, {
+    models: markerModels(), parentSession: "original.jsonl", mode: "rpc",
+  });
+  parent.ctx.sessionManager.getSessionId = () => "owner";
+  const child = await createHarness(promptPresets, {
+    models: markerModels(), factory: parent.factory, mode: "print",
+    sessionEntries: [{ type: "custom", customType: "scope-provider-state", data: { preset: "codex" } }],
+  });
+  expect(child.beforeAgentStart()).toBeUndefined();
+  expect(parent.beforeAgentStart()).toEqual(promptMessage(PROMPT_ENABLE));
+  expect(await resolvedTarget(child, "main")).toBe("next/next-main");
+  expect(await resolvedTarget(parent, "main")).toBe("next/next-main");
+  expect(lastTargetCall(parent)?.options).toMatchObject({ sessionId: "owner" });
+  expect(lastTargetCall(child)?.options).toMatchObject({ sessionId: "session-abc" });
+});
+
+test("children see only committed pins during pin and failed unpin", async () => {
+  const h = await createListHarness(["qwen", "gemma"]);
+  const seen: string[] = [];
+  for (const value of ["desk/gemma", "auto"]) {
+    const started = Promise.withResolvers<void>();
+    const auth = Promise.withResolvers<string | undefined>();
+    h.registry.apiKeys.set("desk", () => {
+      started.resolve();
+      return auth.promise;
+    });
+    const updating = h.modelCommand(value, h.ctx);
+    await started.promise;
+    const child = await createListHarness(["qwen", "gemma"], { mode: "print" });
+    seen.push(await resolvedTarget(child, "main"));
+    auth.resolve(value === "auto" ? undefined : "valid");
+    await updating;
+  }
+  expect(seen).toEqual(["desk/qwen", "desk/gemma"]);
+  expect(await resolvedTarget(h, "main")).toBe("desk/gemma");
+  expect(h.sessionEntries.filter(e => e.customType === "scope-model-pins")).toHaveLength(1);
+});
+
+test("a delayed switch cannot override a later shortcut or a replacement session", async () => {
+  for (const outcome of ["success", "failure", "shutdown"]) {
+    const h = await createHarness(shortcutPresets, { models: markerModels() });
+    const started = Promise.withResolvers<void>();
+    const auth = Promise.withResolvers<string | undefined>();
+    h.registry.apiKeys.set("next", () => {
+      started.resolve();
+      return auth.promise;
+    });
+    const first = h.command("local", h.ctx);
+    await started.promise;
+    expect(await resolvedTarget(h, "main")).toBe("old/old-main");
+    h.selection = "codex";
+    const second = h.shortcuts[0].handler(h.ctx);
+    if (outcome === "shutdown") {
+      h.shutdown();
+      await createHarness(shortcutPresets, { models: markerModels() });
+    }
+    auth.resolve(outcome === "failure" ? undefined : "valid");
+    await Promise.all([first, second]);
+    expect(h.statuses.at(-1)?.value).toBe("scope:codex");
+    expect(ownerChoices().activePreset).toBe("codex");
+    expect(await resolvedTarget(h, "main")).toBe("old/old-main");
+  }
+});
+
+test("a model picker result cannot pin a different preset", async () => {
+  const h = await createListHarness(["qwen", "gemma"]);
+  const opened = Promise.withResolvers<void>();
+  const selected = Promise.withResolvers<string>();
+  h.ctx.ui.custom = async <T>() => {
+    opened.resolve();
+    return await selected.promise as T;
+  };
+  const picker = h.modelCommand("", h.ctx);
+  await opened.promise;
+  await h.command("codex", h.ctx);
+  selected.resolve("desk/gemma");
+  await picker;
+  expect(h.sessionEntries.filter(e => e.customType === "scope-model-pins")).toEqual([]);
+  expect(await resolvedTarget(h, "main")).toBe("old/old-main");
+});
+
 test("a saved pin is restored on restart and shared with sub-agent sessions", async () => {
   const first = await createListHarness(["qwen", "gemma"]);
   await first.modelCommand("desk/gemma", first.ctx);
   const savedEntries = [...first.sessionEntries];
 
-  delete (globalThis as Record<string, unknown>).modelPins;
+  first.shutdown();
   const restored = await createListHarness(["qwen", "gemma"], {
     sessionEntries: savedEntries,
   });
@@ -3660,11 +3930,11 @@ test("/scope-model auto clears the pin and returns to the model list", async () 
 });
 
 test("a pinned model that is no longer served falls back to the list with a warning", async () => {
-  (globalThis as Record<string, unknown>).modelPins = {
-    local: { provider: "desk", id: "gone" },
-  };
-
-  const harness = await createListHarness(["inkling"]);
+  const harness = await createListHarness(["inkling"], {
+    sessionEntries: [
+      { type: "custom", customType: "scope-model-pins", data: { pins: { local: "desk/gone" } } },
+    ],
+  });
 
   expect(await resolvedTarget(harness, "main")).toBe("desk/inkling");
   expect(notices(harness)).toEqual([
@@ -3723,6 +3993,6 @@ test("/scope-model without a model list only reports it", async () => {
       data: { text: 'scope model: preset "codex" has no model list to pick from', error: false },
     },
   ]);
-  expect((globalThis as Record<string, unknown>).modelPins).toBeUndefined();
+  expect(ownerChoices().modelPins).toBeUndefined();
   expect(await resolvedTarget(harness, "main")).toBe("old/old-main");
 });
