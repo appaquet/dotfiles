@@ -4,9 +4,9 @@
  * initialization registers stub entries in each model registry so
  * `scoped/<id>` resolves at startup; `session_start` refreshes them with
  * entries cloned from the live registry. Alias resolution happens at the
- * provider layer: the registered `streamSimple` hook delegates every scoped
- * completion (agent loop, raw `ModelRegistry.complete`, summaries) to the
- * concrete target provider, so no payload rewriting is needed.
+ * provider layer: the registered `streamSimple` hook delegates scoped work
+ * completions to Pi's registry for the concrete model, so Pi prepares the
+ * request and resolves the target's current credentials each time.
  *
  * An entry's `model` may be an ordered candidate list: registration refreshes
  * the model lists of the providers it names (bounded), then uses the first
@@ -31,7 +31,7 @@
  *  PI_SCOPE            active preset at launch (default "go"); the built-in
  *                      "none" scope needs no scopeProvider entry
  *  PI_SCOPE_LOG        path to append debug lines
- *  PI_SCOPE_REWRITE=0  kill switch: disable alias resolution (pass-through)
+ *  PI_SCOPE_REWRITE=0  kill switch: reject scoped work requests
  *  PI_SCOPE_SUMMARY_COMPACTION=1  enable dedicated-summary-model compaction
  *                      (off by default; cached-compaction covers warm sessions)
  */
@@ -42,8 +42,15 @@ import {
   generateBranchSummary,
   getAgentDir,
   SettingsManager,
+  type ModelRegistry,
 } from "@earendil-works/pi-coding-agent";
-import { getApiProvider } from "@earendil-works/pi-ai/compat";
+import type {
+  Api,
+  AssistantMessageEventStream,
+  Context,
+  Model,
+  ModelsSimpleStreamOptions,
+} from "@earendil-works/pi-ai";
 import { Text } from "@earendil-works/pi-tui";
 import {
   filterFuzzyItems,
@@ -73,13 +80,6 @@ type ScopeMapping = {
   // Ordered candidates of the aliases configured with a model list.
   candidates: Record<string, ModelRef[]>;
 };
-/** Request credentials resolved for one concrete target provider. */
-type TargetAuth = {
-  apiKey?: string;
-  headers?: Record<string, string>;
-  baseUrl?: string;
-  env?: Record<string, string>;
-};
 type ScopeRegistration = {
   count: number;
   mainAvailable: boolean;
@@ -89,8 +89,7 @@ type ScopeRegistration = {
   targets?: Record<string, ModelRef>;
   // One-line notices to publish once the registration is committed.
   warnings?: string[];
-  concreteModels?: Record<string, any>;
-  targetAuth?: Record<string, TargetAuth>;
+  concreteModels?: Record<string, Model<Api>>;
   providerConfig?: any;
 };
 type ScopedSummaryTarget = {
@@ -105,8 +104,7 @@ type ScopeSnapshot = {
   entries: Record<string, ScopeEntry>;
   targets: Record<string, ModelRef>;
   candidates: Record<string, ModelRef[]>;
-  concreteModels: Record<string, any>;
-  targetAuth: Record<string, TargetAuth>;
+  concreteModels: Record<string, Model<Api>>;
   activePreset?: string;
   upgradedPreset?: string;
   rewriteDisabled?: boolean;
@@ -144,6 +142,9 @@ const CANDIDATE_REFRESH_TIMEOUT_MS = 5_000;
 // targets: the streamSimple hook intercepts every request before any HTTP
 // happens, and the real registry requires a baseUrl on custom providers.
 const STUB_BASE_URL = "http://deskapp.n3x.net:15000/v1";
+// Pi prepares the synthetic request before invoking the hook. This non-secret
+// value satisfies that check and must never be sent to a concrete provider.
+const SCOPED_HOOK_KEY = "local";
 const STUB_MODEL = {
   reasoning: true,
   input: ["text"],
@@ -193,22 +194,20 @@ if (!scopeProcess.activePreset)
 // Per-session model registry used by the streamSimple hook: set on
 // session_start so the hook resolves live target lookups against the registry
 // its own session serves.
-let scopeRegistry: any = undefined;
+let scopeRegistry: ModelRegistry | undefined;
 
 // Per-session manager used by the provider hook, which receives no
 // ExtensionContext. session_start binds each extension runtime to its session.
 let scopeSessionManager: any = undefined;
 
 const state: ScopeMapping & {
-  concreteModels: Record<string, any>;
-  targetAuth: Record<string, TargetAuth>;
+  concreteModels: Record<string, Model<Api>>;
 } = {
   preset: process.env.PI_SCOPE ?? "go",
   entries: {},
   targets: {},
   candidates: {},
   concreteModels: {},
-  targetAuth: {},
 };
 
 // Prompt injection state for this session: the preset whose enable text the
@@ -235,8 +234,10 @@ function conversationSessionId(): string | undefined {
  * Provider adapters own any wire representation. Caller identity remains
  * authoritative, and request options are copied only when an id is added.
  */
-function withConversationSessionId(options: any): any {
-  if (options?.sessionId !== undefined) return options;
+function withConversationSessionId(
+  options: ModelsSimpleStreamOptions,
+): ModelsSimpleStreamOptions {
+  if (options.sessionId !== undefined) return options;
   const sessionId = conversationSessionId();
   return sessionId ? { ...options, sessionId } : options;
 }
@@ -351,142 +352,73 @@ function applyPreset(name: string): boolean {
   return true;
 }
 
-/**
- * Provider-layer alias resolution: delegate a scoped model completion to the
- * concrete target provider so every completion path (agent loop, raw
- * ModelRegistry.complete, summaries) reaches the target's id and endpoint
- * instead of the scoped alias. Stubs and disabled presets have no resolved
- * target, so they pass through to the provider's native stream behavior.
- */
+/** Resolve the scoped alias and return Pi's native stream for the concrete model. */
 function streamScopedModel(
-  model: any,
-  context: any,
-  options: any,
-): any {
-  const alias = model.id as string;
-  const killSwitch =
-    process.env.PI_SCOPE_REWRITE === "0" || scopeProcess.rewriteDisabled;
-  // The none scope resolves every request against the selected model; the
-  // static target lookup below does not apply to it.
-  if (state.preset === NONE_SCOPE && !killSwitch) {
-    return streamFollowedModel(alias, context, options);
+  model: Model<Api>,
+  context: Context,
+  options?: ModelsSimpleStreamOptions,
+): AssistantMessageEventStream {
+  const alias = model.id;
+  if (scopeProcess.rewriteDisabled) {
+    throw new Error(`scoped/${alias}: provider rollback failed; restart the session`);
   }
+  if (process.env.PI_SCOPE_REWRITE === "0") {
+    throw new Error(`scoped/${alias}: alias resolution is disabled by PI_SCOPE_REWRITE=0; choose a concrete model`);
+  }
+
   const target = state.targets[alias];
-  // Snapshot at registration; a live find covers the stub stage, where
-  // targets are known but no snapshot exists yet.
-  const concrete =
-    state.concreteModels[alias] ??
-    (target && scopeRegistry ? scopeRegistry.find(target.provider, target.id) : undefined);
-  if (killSwitch || !target || !concrete || !scopeRegistry) {
-    debug(
-      `streamSimple[${source}]: scoped/${alias} unresolved (kill=${killSwitch} target=${target ? `${target.provider}/${target.id}` : "none"} concrete=${concrete ? "yes" : "no"} registry=${scopeRegistry ? "yes" : "no"}), passing through to native behavior`,
-    );
-    return getApiProvider(model.api).streamSimple(
-      model,
-      context,
-      withConversationSessionId(options),
-    );
-  }
-  if (target.provider === "scoped") {
+  if (target?.provider === "scoped") {
     throw new Error(
       `scoped/${alias} targets scoped/${target.id}: a scoped alias cannot resolve to another scoped alias`,
     );
   }
-  const provider = scopeRegistry.getProvider(target.provider);
-  if (!provider) {
-    throw new Error(
-      `scoped/${alias} cannot resolve: provider ${target.provider} is not registered`,
-    );
+
+  const registry = scopeRegistry;
+  const concrete = state.preset === NONE_SCOPE
+    ? resolveFollowedModel(alias, registry)
+    : state.concreteModels[alias];
+  if (!registry || !concrete) {
+    throw new Error(`scoped/${alias}: no resolved target; check the scopeProvider settings and models`);
   }
+
   debug(
-    `streamSimple[${source}]: scoped/${alias} -> ${target.provider}/${target.id} (preset=${state.preset})`,
+    `streamSimple[${source}]: scoped/${alias} -> ${concrete.provider}/${concrete.id} (preset=${state.preset})`,
   );
-  const { options: delegatedOptions, model: delegatedModel } = withTargetAuth(
-    options,
+  // The outer scoped request has already been prepared. Its auth fields may
+  // include injected credentials, so resolve all three afresh for the target.
+  const {
+    apiKey: _apiKey,
+    headers: _headers,
+    env: _env,
+    ...requestOptions
+  } = options ?? {};
+  return registry.streamSimple(
     concrete,
-    target,
+    context,
+    withConversationSessionId(requestOptions),
   );
-  return provider.streamSimple(delegatedModel, context, delegatedOptions);
 }
 
-/**
- * Resolve a scoped alias to the user's manually selected model and delegate
- * to that provider. Credentials are resolved per request because the
- * followed target changes with every manual selection.
- */
-async function streamFollowedModel(
-  alias: string,
-  context: any,
-  options: any,
-): Promise<any> {
+/** Look up the current manual selection for a request in the none scope. */
+function resolveFollowedModel(alias: string, registry?: ModelRegistry): Model<Api> {
   const follow = scopeProcess.followModel;
   if (!follow) {
     throw new Error(
       `scoped/${alias}: scope none has no selected model yet; pick a model with the model picker and sub-agents and summaries will follow it`,
     );
   }
-  if (!scopeRegistry) {
+  if (!registry) {
     throw new Error(
       `scoped/${alias}: scope none cannot resolve the selected model before session start`,
     );
   }
-  const concrete = scopeRegistry.find(follow.provider, follow.id);
+  const concrete = registry.find(follow.provider, follow.id);
   if (!concrete) {
     throw new Error(
       `scoped/${alias}: selected model ${follow.provider}/${follow.id} is not available; pick another model with the model picker`,
     );
   }
-  const auth = await scopeRegistry.getApiKeyAndHeaders(concrete);
-  if (!auth.ok) {
-    throw new Error(
-      `scoped/${alias}: no credentials for selected model ${follow.provider}/${follow.id}: ${auth.error}`,
-    );
-  }
-  const provider = scopeRegistry.getProvider(follow.provider);
-  if (!provider) {
-    throw new Error(
-      `scoped/${alias}: provider ${follow.provider} is not registered`,
-    );
-  }
-  debug(
-    `streamSimple[${source}]: scoped/${alias} -> ${follow.provider}/${follow.id} (scope none)`,
-  );
-  const next: any = { ...withConversationSessionId(options) };
-  if (auth.apiKey) next.apiKey = auth.apiKey;
-  else delete next.apiKey;
-  if (auth.headers) next.headers = auth.headers;
-  if (auth.env) next.env = auth.env;
-  return provider.streamSimple(
-    auth.baseUrl ? { ...concrete, baseUrl: auth.baseUrl } : concrete,
-    context,
-    next,
-  );
-}
-
-/**
- * Replace the scoped provider's credentials with the target provider's own
- * request auth: provider adapters take options.apiKey verbatim and never
- * resolve credentials, so forwarding the scoped options would send the main
- * provider's key to a different provider's endpoint. When no target auth is
- * resolved (pre-upgrade stubs), the scoped options pass through unchanged.
- */
-function withTargetAuth(
-  options: any,
-  model: any,
-  target: { provider: string; id: string } | undefined,
-): { options: any; model: any } {
-  const base = withConversationSessionId(options);
-  const auth = target ? state.targetAuth[target.provider] : undefined;
-  if (!auth) return { options: base, model };
-  const next: any = { ...base };
-  if (auth.apiKey) next.apiKey = auth.apiKey;
-  else delete next.apiKey;
-  if (auth.headers) next.headers = auth.headers;
-  if (auth.env) next.env = auth.env;
-  return {
-    options: next,
-    model: auth.baseUrl ? { ...model, baseUrl: auth.baseUrl } : model,
-  };
+  return concrete;
 }
 
 /** Stub-shaped scoped provider config: present and dispatching to the hook, with no targets. */
@@ -495,7 +427,7 @@ function stubProviderConfig(name: string, modelNames: (id: string) => string): a
     name,
     baseUrl: STUB_BASE_URL,
     api: "openai-completions",
-    apiKey: "local",
+    apiKey: SCOPED_HOOK_KEY,
     streamSimple: streamScopedModel,
     models: SCOPE_IDS.map((id) => ({ id, name: modelNames(id), ...STUB_MODEL })),
   };
@@ -503,7 +435,7 @@ function stubProviderConfig(name: string, modelNames: (id: string) => string): a
 
 /** Register the stub entries so `scoped/<id>` resolves at startup. */
 function registerScopeStubs(pi: any): void {
-  // Stubs have no resolved targets: pass-through until session_start
+  // Stubs have no resolved targets: reject requests until session_start
   // commits the target snapshot.
   pi.registerProvider(
     "scoped",
@@ -529,7 +461,7 @@ async function prepareScopeRegistration(
   const resolution = resolveTargets(ctx.modelRegistry, mapping);
   const targets = resolution.targets;
 
-  const concreteModels: Record<string, any> = {};
+  const concreteModels: Record<string, Model<Api>> = {};
   const models: any[] = [];
   let mainAvailable = false;
   for (const id of SCOPE_IDS) {
@@ -546,7 +478,7 @@ async function prepareScopeRegistration(
     if (id === "main") mainAvailable = true;
     concreteModels[id] = m;
     debug(
-      `prepareScopeRegistration: scoped/${id} <- ${m.provider}/${m.id} api=${m.api} baseUrl=${m.baseUrl}`,
+      `prepareScopeRegistration: scoped/${id} <- ${m.provider}/${m.id} api=${m.api}`,
     );
 
     // No per-model api: the alias inherits the provider-level api so the
@@ -603,73 +535,18 @@ async function prepareScopeRegistration(
     debug("prepareScopeRegistration: scoped/main target is not resolvable");
     return { count: 0, mainAvailable, summaryAvailable };
   }
-  const provider = targets.main;
-  let apiKey: string | undefined;
-  try {
-    apiKey = await ctx.modelRegistry.getApiKeyForProvider(provider.provider);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return {
-      count: 0,
-      mainAvailable,
-      summaryAvailable,
-      failure: `could not resolve credentials for ${provider.provider}/${provider.id}: ${detail}`,
-    };
-  }
-  if (!apiKey) {
-    return {
-      count: 0,
-      mainAvailable,
-      summaryAvailable,
-      failure: `no credentials resolved for ${provider.provider}/${provider.id}`,
-    };
-  }
 
-  // Resolve request auth per distinct target provider so delegated requests
-  // carry the target's own credentials, not the main provider's key.
-  const targetAuth: Record<string, TargetAuth> = {};
-  const unresolved = new Set<string>();
-  for (const providerId of new Set(Object.values(concreteModels).map((m) => m.provider))) {
-    const representative = Object.values(concreteModels).find(
-      (m) => m.provider === providerId,
-    );
-    if (!representative) continue;
-    let auth: any;
-    try {
-      auth = await ctx.modelRegistry.getApiKeyAndHeaders(representative);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      debug(
-        `prepareScopeRegistration: credentials for ${providerId} failed: ${detail}`,
-      );
-      unresolved.add(`${providerId} (${detail})`);
-      continue;
-    }
-    if (!auth.ok) {
-      debug(
-        `prepareScopeRegistration: credentials for ${providerId} unavailable: ${auth.error}`,
-      );
-      unresolved.add(`${providerId} (${auth.error})`);
-      continue;
-    }
-    targetAuth[providerId] = {
-      apiKey: auth.apiKey,
-      headers: auth.headers,
-      baseUrl: auth.baseUrl,
-      env: auth.env,
-    };
-  }
-  if (unresolved.size > 0) {
-    return {
-      count: 0,
-      mainAvailable,
-      summaryAvailable,
-      failure: `could not resolve target credentials: ${[...unresolved].join(", ")}`,
-    };
+  const failure = await validateTargetCredentials(
+    ctx.modelRegistry,
+    targets.main,
+    concreteModels,
+  );
+  if (failure) {
+    return { count: 0, mainAvailable, summaryAvailable, failure };
   }
 
   debug(
-    `prepareScopeRegistration: preset="${mapping.preset}" models=[${models.map((x) => x.id).join(",")}] summary=${summaryAvailable} targetProvider=${provider.provider} apiKey=${apiKey.slice(0, 12)}... targets=${Object.keys(targetAuth).join(",")}`,
+    `prepareScopeRegistration: preset="${mapping.preset}" models=[${models.map((x) => x.id).join(",")}] summary=${summaryAvailable}`,
   );
   return {
     count: models.length,
@@ -678,17 +555,52 @@ async function prepareScopeRegistration(
     targets,
     warnings: resolution.warnings,
     concreteModels,
-    targetAuth,
     providerConfig: {
       name: "Scoped",
       // The composed scoped provider only dispatches to the hook while the
       // model's api matches the provider-level api.
       api: "openai-completions",
-      apiKey,
+      apiKey: SCOPED_HOOK_KEY,
       streamSimple: streamScopedModel,
       models,
     },
   };
+}
+
+/** Validate the main provider key and one work model per distinct provider.
+ * Discard successful auth results so Pi prepares credentials again at dispatch.
+ */
+async function validateTargetCredentials(
+  registry: ModelRegistry,
+  main: ModelRef,
+  concreteModels: Record<string, Model<Api>>,
+): Promise<string | undefined> {
+  try {
+    if (!(await registry.getApiKeyForProvider(main.provider))) {
+      return `no credentials resolved for ${main.provider}/${main.id}`;
+    }
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return `could not resolve credentials for ${main.provider}/${main.id}: ${detail}`;
+  }
+
+  const checked = new Set<string>();
+  const failures: string[] = [];
+  for (const model of Object.values(concreteModels)) {
+    if (checked.has(model.provider)) continue;
+    checked.add(model.provider);
+
+    try {
+      const auth = await registry.getApiKeyAndHeaders(model);
+      if (!auth.ok) failures.push(`${model.provider} (${auth.error})`);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      failures.push(`${model.provider} (${detail})`);
+    }
+  }
+  if (failures.length > 0) {
+    return `could not resolve target credentials: ${failures.join(", ")}`;
+  }
 }
 
 /**
@@ -814,7 +726,6 @@ function prepareNoneRegistration(): ScopeRegistration {
     mainAvailable: true,
     summaryAvailable: true,
     concreteModels: {},
-    targetAuth: {},
     providerConfig: stubProviderConfig(
       "Scoped (none)",
       (id) => scopedModelName(id, "Selected model (none scope)"),
@@ -836,7 +747,6 @@ function commitScopeRegistration(
   state.targets = registration.targets ?? mapping.targets;
   state.candidates = mapping.candidates;
   state.concreteModels = registration.concreteModels ?? {};
-  state.targetAuth = registration.targetAuth ?? {};
 }
 
 /** Snapshot the preset's dedicated summary target before asynchronous resolution begins. */
@@ -969,7 +879,6 @@ function snapshotScope(ctx: any): ScopeSnapshot {
     targets: { ...state.targets },
     candidates: { ...state.candidates },
     concreteModels: { ...state.concreteModels },
-    targetAuth: { ...state.targetAuth },
     activePreset: scopeProcess.activePreset,
     upgradedPreset: scopeProcess.upgradedPreset,
     rewriteDisabled: scopeProcess.rewriteDisabled,
@@ -986,16 +895,13 @@ function snapshotScope(ctx: any): ScopeSnapshot {
 }
 
 /**
- * Disable alias resolution when the provider registry cannot be restored
- * safely: with no targets, streamSimple delegates to the provider's native
- * stream behavior.
+ * Disable scoped requests when the provider registry cannot be restored safely.
  */
 function disableScopeRewrites(): void {
   state.entries = {};
   state.targets = {};
   state.candidates = {};
   state.concreteModels = {};
-  state.targetAuth = {};
   scopeProcess.rewriteDisabled = true;
 }
 
@@ -1043,7 +949,6 @@ function restoreScope(
   state.targets = snapshot.targets;
   state.candidates = snapshot.candidates;
   state.concreteModels = snapshot.concreteModels;
-  state.targetAuth = snapshot.targetAuth;
   scopeProcess.activePreset = snapshot.activePreset;
   scopeProcess.upgradedPreset = snapshot.upgradedPreset;
   scopeProcess.rewriteDisabled = snapshot.rewriteDisabled;
@@ -1221,7 +1126,8 @@ export default function scopeProvider(pi: any): void {
   }
 
   pi.on("session_start", async (_event: any, ctx: any) => {
-    scopeRegistry = ctx.modelRegistry;
+    const registry: ModelRegistry = ctx.modelRegistry;
+    scopeRegistry = registry;
     scopeSessionManager = ctx.sessionManager;
     if (scopeProcess.rewriteDisabled) return;
 
@@ -1299,7 +1205,7 @@ export default function scopeProvider(pi: any): void {
           pi,
           "scope none: no model selected yet; pick a model with the model picker and sub-agents and summaries will follow it",
         );
-      } else if (!scopeRegistry.find(follow.provider, follow.id)) {
+      } else if (!registry.find(follow.provider, follow.id)) {
         publishScopeNote(
           pi,
           `scope: ERROR — selected model ${follow.provider}/${follow.id} is not available; pick another model with the model picker`,
