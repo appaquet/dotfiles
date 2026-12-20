@@ -3,8 +3,8 @@
 
 {
   nixantic = {
-    # The upstream skill carries its own frontmatter; it is split off so nixantic can regenerate it, which
-    # lets the body take an extra pointer to the herdr-app skill that holds AP's setup notes.
+    # The description is AP-owned; the body is the upstream skill's body plus AP's sections, starting
+    # with a pointer to the herdr-app skill that holds AP's setup notes.
     sources.harnesses.skills."herdr-core".main =
       { scope }:
       let
@@ -12,9 +12,7 @@
         parts = builtins.match "---\nname: [^\n]*\ndescription: ([^\n]*)\n---\n((.|\n)*)" upstream;
       in
       {
-        description =
-          builtins.fromJSON (builtins.elemAt parts 0)
-          + " Also use it to find or set the ticket (Linear, Jira or GitHub issue link) of the Herdr space you work in.";
+        description = "Use herdr-core (its CLI is hc) to talk to or coordinate other agents running in Herdr terminals or on another machine, run background tasks or servers, run long-running commands, read or control terminals, or work on another machine; also to show or arrange things in the Herdr window or build Herdr mods and layouts. For sub-agent work, use your harness's own sub-agent tooling when available. For background jobs and terminals, prefer hc over shell '&', nohup or tmux. Also use it to find or set the ticket (Linear, Jira or GitHub issue link) of the Herdr space you work in.";
         content =
           builtins.elemAt parts 1
           + "\nFor mods, layouts and themes in AP's setup, use the installed `herdr-app` skill (it carries AP's setup notes) rather than `herdr-app --skill`.\n"
