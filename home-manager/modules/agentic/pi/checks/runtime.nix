@@ -64,6 +64,53 @@ let
     touch "$out"
   '';
 
+  # scope-provider makes the first session of a process the scope host and
+  # treats extensions loaded while it runs as sub-agent guests. That relies on
+  # Pi finishing a session's shutdown before loading its replacement's
+  # extensions; this fails on a Pi bump that reorders the two.
+  sessionOrderFixture = pkgs.runCommand "pi-session-order-fixture" { } ''
+    mkdir -p "$out/extensions"
+    cat >"$out/package.json" <<'JSON'
+    {"name":"pi-session-order-fixture","pi":{"extensions":["./extensions"]}}
+    JSON
+    cat >"$out/extensions/order.ts" <<'TS'
+    import { appendFileSync } from "node:fs";
+
+    export default function (pi: any) {
+      const log = (event: string) => appendFileSync(process.env.ORDER_LOG!, `''${event}\n`);
+      log("load");
+      pi.on("session_start", (event: any) => log(`start-''${event.reason}`));
+      pi.on("session_shutdown", () => log("shutdown"));
+    }
+    TS
+  '';
+
+  sessionOrderSmoke = pkgs.runCommand "pi-session-order-smoke" { } ''
+    export HOME="$TMPDIR/home"
+    export PI_CODING_AGENT_DIR="$HOME/.pi/agent"
+    export PI_OFFLINE=1
+    export ORDER_LOG="$HOME/order.log"
+    mkdir -p "$PI_CODING_AGENT_DIR"
+    printf '%s\n' '{"packages":["${sessionOrderFixture}"]}' >"$PI_CODING_AGENT_DIR/settings.json"
+
+    # Keep stdin open until new_session answers: Pi exits on end of input.
+    coproc PI { timeout 60 ${selectedPi}/bin/pi --mode rpc --no-session --no-approve 2>"$HOME/stderr.log"; }
+    printf '%s\n' '{"id":"new","type":"new_session"}' >&"''${PI[1]}"
+    while IFS= read -r line <&"''${PI[0]}"; do
+      case "$line" in *'"id":"new"'*) break ;; esac
+    done
+    exec {PI[1]}>&-
+    wait "$PI_PID" || true
+
+    expected=$'load\nstart-startup\nshutdown\nload\nstart-new'
+    if [ "$(head -n 5 "$ORDER_LOG")" != "$expected" ]; then
+      echo "pi: unexpected session lifecycle order:" >&2
+      cat "$ORDER_LOG" "$HOME/stderr.log" >&2
+      exit 1
+    fi
+    touch "$out"
+  '';
+
   # Loads the production extension bundle through real symlinks, as Home
   # Manager installs it, so relative `../lib` imports must resolve from the
   # symlink target's real path.
@@ -244,5 +291,6 @@ assert nonoPi != null;
     libExtensionsSmoke
     nonoSmoke
     runtimeSmoke
+    sessionOrderSmoke
     ;
 }

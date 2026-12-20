@@ -79,10 +79,6 @@ in
             model = localModels;
             thinking = "off";
           };
-          "scoped/summary" = {
-            model = localModels;
-            thinking = "off";
-          };
           "scoped/mid" = {
             model = localModels;
             thinking = "low";
@@ -114,10 +110,6 @@ in
         remap = {
           "scoped/junior" = {
             model = "opencode-go/deepseek-v4.1-flash";
-            thinking = "high";
-          };
-          "scoped/summary" = {
-            model = "openai/gpt-6-luna";
             thinking = "high";
           };
           "scoped/mid" = {
@@ -153,10 +145,6 @@ in
             model = "opencode-go/deepseek-v4.1-flash";
             thinking = "low";
           };
-          "scoped/summary" = {
-            model = "opencode-go/deepseek-v4.1-flash";
-            thinking = "low";
-          };
           "scoped/mid" = {
             model = "opencode-go/deepseek-v4.1-flash";
             thinking = "high";
@@ -187,10 +175,6 @@ in
         };
         remap = {
           "scoped/junior" = {
-            model = "anthropic/claude-haiku-5-5";
-            thinking = "medium";
-          };
-          "scoped/summary" = {
             model = "anthropic/claude-haiku-5-5";
             thinking = "medium";
           };

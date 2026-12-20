@@ -14,42 +14,35 @@
  * provider with a warning. `/scope-model` pins the active preset's list
  * entries to any served model, per preset, persisted in the session.
  *
- * /tree branch summaries route to a dedicated per-preset target
- * (`scoped/summary`), independent of the active work model. Compaction uses
- * the same target only when enabled via PI_SCOPE_SUMMARY_COMPACTION; by
- * default it yields to the session's cached-compaction extension (or Pi's
- * native path), which summarizes warm sessions through the already-cached
- * work-model prompt.
- *
+ * Compaction and /tree branch summaries are left to Pi and the
+ * cached-compaction extension: they run on the session's current model, and
+ * a scoped alias routes them through the same hook as work requests.
  *
  * The built-in `none` scope needs no scopeProvider config. In `none` scope
  * every alias resolves per request to the last concrete (non-scoped) model
- * selected in the top-level session, shared with its children on model_select;
- * the target's credentials are resolved per request. Compaction and /tree
- * branch summaries follow the same model.
+ * selected in the host session; the target's credentials are resolved per
+ * request.
+ *
+ * The first session of the process hosts the provider. Sub-agent sessions
+ * loaded while it runs share its registry, so they register nothing and use
+ * the host's routing; they only apply the host's thinking for their alias.
+ *
  * Env:
  *  PI_SCOPE            active preset at launch (default "go"); the built-in
  *                      "none" scope needs no scopeProvider entry
  *  PI_SCOPE_LOG        path to append debug lines
  *  PI_SCOPE_REWRITE=0  kill switch: reject scoped work requests
- *  PI_SCOPE_SUMMARY_COMPACTION=1  enable dedicated-summary-model compaction
- *                      (off by default; cached-compaction covers warm sessions)
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import {
-  compact,
-  generateBranchSummary,
-  getAgentDir,
-  SettingsManager,
-  type ModelRegistry,
-} from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ModelRegistry } from "@earendil-works/pi-coding-agent";
 import type {
   Api,
   AssistantMessageEventStream,
   Context,
   Model,
   ModelsSimpleStreamOptions,
+  ThinkingLevel,
 } from "@earendil-works/pi-ai";
 import { Text } from "@earendil-works/pi-tui";
 import {
@@ -58,13 +51,12 @@ import {
   type FuzzySelectorItem,
 } from "../lib/fuzzy-selector.ts";
 
-type SummaryThinkingLevel = NonNullable<Parameters<typeof compact>[6]>;
 type ModelRef = { provider: string; id: string };
 /**
  * One alias mapping: a `provider/id` model, or an ordered candidate list whose
  * first model present in the registry wins at registration time.
  */
-type ScopeEntry = { model: string | string[]; thinking?: SummaryThinkingLevel };
+type ScopeEntry = { model: string | string[]; thinking?: ThinkingLevel };
 /** Optional instruction prompt pair injected into the model context for a preset. */
 type ScopePrompt = { enable?: string; disable?: string };
 type ScopePreset = {
@@ -83,7 +75,6 @@ type ScopeMapping = {
 type ScopeRegistration = {
   count: number;
   mainAvailable: boolean;
-  summaryAvailable: boolean;
   failure?: string;
   // Targets after candidate-list, pin and fallback resolution.
   targets?: Record<string, ModelRef>;
@@ -91,13 +82,6 @@ type ScopeRegistration = {
   warnings?: string[];
   concreteModels?: Record<string, Model<Api>>;
   providerConfig?: any;
-};
-type ScopedSummaryTarget = {
-  alias: string;
-  entry: ScopeEntry;
-  target: { provider: string; id: string };
-  model: any;
-  thinkingLevel: SummaryThinkingLevel;
 };
 type ScopeSnapshot = {
   preset: string;
@@ -115,13 +99,6 @@ type ScopeSnapshot = {
 };
 
 const SCOPE_IDS = ["main", "junior", "mid", "senior", "staff", "principal", "reviewer"];
-
-// Reserved internal alias for /tree branch summaries and opt-in context compaction.
-// It is resolved and validated per preset like a work alias, but it is never
-// added to the selectable work-model list, so it stays hidden from normal
-// model selection. Summary events resolve this alias instead of the active
-// work alias, so summarization is independent of the selected scoped model.
-const SUMMARY_ALIAS = "summary";
 
 // Built-in scope that resolves every alias to the user's manually selected
 // model; available with or without any scopeProvider configuration.
@@ -177,21 +154,35 @@ type ScopeChoices = {
   modelPins?: Record<string, ModelRef>;
 };
 
-// Pi may reuse a factory or load a fresh module for a child. Only the
-// owner's committed choices cross that boundary, never a registry or hook.
+/** What a guest reads from the running host: the thinking level of an alias. */
+type ScopeHost = { thinking: (alias: string) => ThinkingLevel | undefined };
+
+// The session that started first in this process hosts the scoped provider.
+// Sessions loaded while it runs (sub-agents) share its model registry, and so
+// its provider, routing and committed choices. Pi shuts a session down before
+// loading its replacement, which then becomes the host.
 const shared = globalThis as typeof globalThis & {
-  __PI_SCOPE_OWNER__?: ScopeChoices;
+  __PI_SCOPE_HOST__?: ScopeHost;
   __PI_SCOPE_SEQ__?: number;
 };
 
 export default function scopeProvider(pi: any): void {
   shared.__PI_SCOPE_SEQ__ = (shared.__PI_SCOPE_SEQ__ ?? 0) + 1;
   const source = `s${shared.__PI_SCOPE_SEQ__}`;
+
+  // Captured at load: a guest stays a guest even if the host shuts down
+  // before the guest's session starts.
+  const runningHost = shared.__PI_SCOPE_HOST__;
+  if (runningHost) {
+    registerGuest(pi, runningHost, source);
+    return;
+  }
+
   const choices: ScopeChoices = {
     activePreset: process.env.PI_SCOPE ?? "go",
     rewriteDisabled: false,
   };
-  let parent: ScopeChoices | undefined;
+  const host: ScopeHost = { thinking: (alias) => state.entries[alias]?.thinking };
   let closed = false;
 
   // Per-session model registry used by the streamSimple hook: set on
@@ -237,69 +228,48 @@ export default function scopeProvider(pi: any): void {
 
   pi.on("session_shutdown", () => {
     closed = true;
-    if (shared.__PI_SCOPE_OWNER__ === choices) delete shared.__PI_SCOPE_OWNER__;
+    if (shared.__PI_SCOPE_HOST__ === host) delete shared.__PI_SCOPE_HOST__;
   });
 
-  pi.on("session_start", async (event: any, ctx: any) => {
+  pi.on("session_start", async (_event: any, ctx: any) => {
+    shared.__PI_SCOPE_HOST__ = host;
     const registry: ModelRegistry = ctx.modelRegistry;
     scopeRegistry = registry;
     scopeSessionManager = ctx.sessionManager;
 
-    // On Pi or pi-subagents bumps, recheck session ownership (Pi 1.10.0,
-    // pi-subagents 0.27.0): Pi shuts down the owner before replacing it;
-    // agent-runner.ts binds children as headless print startups alongside it.
-    // Verify both interactive forks and in-memory children: parentSession can
-    // be present on the former and absent on the latter.
-    if (ctx.mode === "print" && !ctx.hasUI && event.reason === "startup") {
-      parent = shared.__PI_SCOPE_OWNER__;
-    }
-    const topLevel = !parent;
     const entries = ctx.sessionManager.getEntries();
     const presets = readScopeConfig();
-    const restoredPreset = topLevel ? findSavedScopePreset(entries, presets) : undefined;
+    const restoredPreset = findSavedScopePreset(entries, presets);
     const explicitLaunchPreset = process.env.PI_SCOPE;
     const persistLaunchPreset =
-      topLevel && !restoredPreset && explicitLaunchPreset &&
+      !restoredPreset && explicitLaunchPreset &&
       (explicitLaunchPreset === NONE_SCOPE || Boolean(presets[explicitLaunchPreset]));
-    const restoreSource = parent ? "parent" : restoredPreset ? "session-state" : "launch";
-    choices.activePreset = parent?.activePreset ?? restoredPreset ?? choices.activePreset;
-    choices.modelPins = parent ? parent.modelPins : findSavedModelPins(entries);
-    if (topLevel) {
-      shared.__PI_SCOPE_OWNER__ = choices;
-      choices.followModel = latestConcreteModelChange(entries);
-    }
-    if (parent?.rewriteDisabled) {
-      disableScopeRewrites();
-      return;
-    }
+    const restoreSource = restoredPreset ? "session-state" : "launch";
+    choices.activePreset = restoredPreset ?? choices.activePreset;
+    choices.modelPins = findSavedModelPins(entries);
+    choices.followModel = latestConcreteModelChange(entries);
     applyPreset(choices.activePreset);
 
     const registration =
       state.preset === NONE_SCOPE
         ? prepareNoneRegistration()
-        : await prepareScopeRegistration(ctx, state, topLevel);
+        : await prepareScopeRegistration(ctx, state, true);
     if (closed) return;
     const mainTarget =
       state.preset === NONE_SCOPE
-        ? followedModel()
+        ? choices.followModel
         : registration.concreteModels?.main;
     debug(
       `session_start: restore source=${restoreSource} preset="${state.preset}" scoped/main -> ${mainTarget ? `${mainTarget.provider}/${mainTarget.id}` : "<unresolved>"}`,
     );
 
-    if (
-      registration.count === 0 ||
-      !registration.mainAvailable ||
-      !registration.summaryAvailable
-    ) {
+    if (registration.count === 0 || !registration.mainAvailable) {
       const available = availablePresets().join(", ");
       const msg = registration.failure
         ? `scope: ERROR — preset "${state.preset}" ${registration.failure}; scoped provider registration was not changed. Check the provider credentials and reselect the preset with /scope.`
         : !registration.mainAvailable
           ? `scope: ERROR — preset "${state.preset}" has no resolvable scoped/main target; scoped/main requests will fail. Check the scopeProvider settings and models.`
-          : !registration.summaryAvailable
-            ? `scope: ERROR — preset "${state.preset}" has no resolvable scoped/${SUMMARY_ALIAS} target; compaction and /tree branch summaries would be cancelled. Check the scopeProvider settings and models.`
-            : `scope: ERROR — preset "${state.preset}" has no resolvable targets in the model registry (available presets: ${available}); scoped/* model requests will fail. Check the scopeProvider settings and models.`;
+          : `scope: ERROR — preset "${state.preset}" has no resolvable targets in the model registry (available presets: ${available}); scoped/* model requests will fail. Check the scopeProvider settings and models.`;
       debug(`session_start: ${msg}`);
       publishScopeNote(pi, msg, true);
 
@@ -307,15 +277,15 @@ export default function scopeProvider(pi: any): void {
     }
 
     commitScopeRegistration(pi, state, registration);
-    if (topLevel) publishScopeWarnings(pi, registration);
+    publishScopeWarnings(pi, registration);
     if (!refreshScopedSessionModel(pi, ctx, "session_start")) return;
-    if (topLevel) armScopePromptReinject();
+    armScopePromptReinject();
     if (state.preset === NONE_SCOPE) {
-      const follow = followedModel();
+      const follow = choices.followModel;
       if (!follow) {
         publishScopeNote(
           pi,
-          "scope none: no model selected yet; pick a model with the model picker and sub-agents and summaries will follow it",
+          "scope none: no model selected yet; pick a model with the model picker and sub-agents will follow it",
         );
       } else if (!registry.find(follow.provider, follow.id)) {
         publishScopeNote(
@@ -332,14 +302,13 @@ export default function scopeProvider(pi: any): void {
   });
 
   pi.on("session_compact", () => {
-    if (!parent) armScopePromptReinject();
+    armScopePromptReinject();
   });
 
-  // Manual choices belong to the owner. Children in none scope follow that
-  // choice at request time, and scoped selections must not create a cycle.
+  // Guests in none scope follow the host's manual choice at request time, and
+  // scoped selections must not create a cycle.
   pi.on("model_select", (event: any) => {
-    if (choices.rewriteDisabled) return;
-    if (parent || closed) return;
+    if (choices.rewriteDisabled || closed) return;
     const model = event?.model;
     if (
       !model ||
@@ -355,90 +324,12 @@ export default function scopeProvider(pi: any): void {
   // The prompt is injected through the hook rather than sendMessage so it lands
   // ahead of the next user turn instead of as an eager LLM message.
   pi.on("before_agent_start", () => {
-    if (parent || closed) return;
+    if (closed) return;
     const content = takeScopePrompt();
     if (!content) return undefined;
     return {
       message: { customType: SCOPE_PROMPT_ENTRY, content, display: true },
     };
-  });
-
-  pi.on("session_before_compact", async (event: any, ctx: any) => {
-    // Off by default: warm sessions are summarized by the cached-compaction
-    // extension through the session's own cached prompt, which a dedicated
-    // summary call here would duplicate and then discard.
-    if (process.env.PI_SCOPE_SUMMARY_COMPACTION !== "1") return;
-    let target: ScopedSummaryTarget | undefined;
-    try {
-      target = snapshotSummaryTarget(ctx);
-      if (!target) return;
-
-      const settings = SettingsManager.create(ctx.cwd, getAgentDir());
-      const result = await compact(
-        event.preparation,
-        target.model,
-        undefined,
-        undefined,
-        event.customInstructions,
-        event.signal,
-        target.thinkingLevel,
-        ctx.modelRegistry.streamSimple.bind(ctx.modelRegistry),
-        undefined,
-        settings.getRetrySettings(),
-      );
-      if (event.signal.aborted) return { cancel: true };
-      return { compaction: result };
-    } catch (error) {
-      reportSummaryFailure(pi, "compaction", target, error);
-      return { cancel: true };
-    }
-  });
-
-  pi.on("session_before_tree", async (event: any, ctx: any) => {
-    if (
-      !event.preparation.userWantsSummary ||
-      event.preparation.entriesToSummarize.length === 0
-    )
-      return;
-
-    let target: ScopedSummaryTarget | undefined;
-    try {
-      target = snapshotSummaryTarget(ctx);
-      if (!target) return;
-
-      const settings = SettingsManager.create(ctx.cwd, getAgentDir());
-      const result = await generateBranchSummary(
-        event.preparation.entriesToSummarize,
-        {
-          model: target.model,
-          thinkingLevel: target.thinkingLevel,
-          streamFn: ctx.modelRegistry.streamSimple.bind(ctx.modelRegistry),
-          signal: event.signal,
-          customInstructions: event.preparation.customInstructions,
-          replaceInstructions: event.preparation.replaceInstructions,
-          reserveTokens: settings.getBranchSummarySettings().reserveTokens,
-          retry: settings.getRetrySettings(),
-        },
-      );
-      if (event.signal.aborted || result.aborted) return { cancel: true };
-      if (result.error) throw new Error(result.error);
-      if (result.summary === undefined)
-        throw new Error("the concrete target returned no branch summary");
-
-      return {
-        summary: {
-          summary: result.summary,
-          usage: result.usage,
-          details: {
-            readFiles: result.readFiles ?? [],
-            modifiedFiles: result.modifiedFiles ?? [],
-          },
-        },
-      };
-    } catch (error) {
-      reportSummaryFailure(pi, "branch summary", target, error);
-      return { cancel: true };
-    }
   });
 
   /**
@@ -462,18 +353,14 @@ export default function scopeProvider(pi: any): void {
 
     if (
       name !== NONE_SCOPE &&
-      (registration.count === 0 ||
-        !registration.mainAvailable ||
-        !registration.summaryAvailable)
+      (registration.count === 0 || !registration.mainAvailable)
     ) {
       const available = availablePresets().join(", ");
       const msg = registration.failure
         ? `scope: ERROR — preset "${name}" ${registration.failure}; scoped provider registration was not changed. Check the provider credentials.`
         : !registration.mainAvailable
           ? `scope: ERROR — preset "${name}" has no resolvable scoped/main target; scoped/main requests will fail. Check the scopeProvider settings and models.`
-          : !registration.summaryAvailable
-            ? `scope: ERROR — preset "${name}" has no resolvable scoped/${SUMMARY_ALIAS} target; compaction and /tree branch summaries would be cancelled. Check the scopeProvider settings and models.`
-            : `scope: ERROR — preset "${name}" has no resolvable targets in the model registry (available presets: ${available}); scoped/* model requests will fail. Check the scopeProvider settings and models.`;
+          : `scope: ERROR — preset "${name}" has no resolvable targets in the model registry (available presets: ${available}); scoped/* model requests will fail. Check the scopeProvider settings and models.`;
       throw new Error(msg);
     }
 
@@ -724,10 +611,6 @@ export default function scopeProvider(pi: any): void {
     },
   });
 
-  function followedModel(): ModelRef | undefined {
-    return parent ? parent.followModel : choices.followModel;
-  }
-
   /** The live conversation's session id, or undefined before session startup. */
   function conversationSessionId(): string | undefined {
     return scopeSessionManager?.getSessionId?.() ?? undefined;
@@ -765,7 +648,7 @@ export default function scopeProvider(pi: any): void {
     options?: ModelsSimpleStreamOptions,
   ): AssistantMessageEventStream {
     const alias = model.id;
-    if (choices.rewriteDisabled || parent?.rewriteDisabled) {
+    if (choices.rewriteDisabled) {
       throw new Error(`scoped/${alias}: provider rollback failed; restart the session`);
     }
     if (process.env.PI_SCOPE_REWRITE === "0") {
@@ -807,10 +690,10 @@ export default function scopeProvider(pi: any): void {
 
   /** Look up the current manual selection for a request in the none scope. */
   function resolveFollowedModel(alias: string, registry?: ModelRegistry): Model<Api> {
-    const follow = followedModel();
+    const follow = choices.followModel;
     if (!follow) {
       throw new Error(
-        `scoped/${alias}: scope none has no selected model yet; pick a model with the model picker and sub-agents and summaries will follow it`,
+        `scoped/${alias}: scope none has no selected model yet; pick a model with the model picker and sub-agents will follow it`,
       );
     }
     if (!registry) {
@@ -875,6 +758,10 @@ export default function scopeProvider(pi: any): void {
       const entry = mapping.entries[id];
       const target = targets[id];
       if (!entry || !target) continue;
+      if (target.provider === "scoped") {
+        debug(`prepareScopeRegistration: scoped/${id} targets scoped/${target.id} (cycle, skipping)`);
+        continue;
+      }
       const m = ctx.modelRegistry.find(target.provider, target.id);
       if (!m) {
         debug(
@@ -906,41 +793,13 @@ export default function scopeProvider(pi: any): void {
         compat: m.compat,
       });
     }
-    // The internal summary target is validated alongside the work aliases so a
-    // misconfigured preset fails registration clearly instead of silently
-    // routing compaction or branch summaries at summary time. It is never added
-    // to `models`, so scoped/summary stays out of normal model selection.
-    const summaryEntry = mapping.entries[SUMMARY_ALIAS];
-    const summaryTarget = targets[SUMMARY_ALIAS];
-    let summaryAvailable = false;
-    if (summaryEntry && summaryTarget) {
-      const summaryModel = ctx.modelRegistry.find(
-        summaryTarget.provider,
-        summaryTarget.id,
-      );
-      if (summaryModel) {
-        summaryAvailable = true;
-        debug(
-          `prepareScopeRegistration: scoped/${SUMMARY_ALIAS} <- ${summaryModel.provider}/${summaryModel.id} api=${summaryModel.api}`,
-        );
-      } else {
-        debug(
-          `prepareScopeRegistration: scoped/${SUMMARY_ALIAS} target ${summaryTarget.provider}/${summaryTarget.id} not found in registry`,
-        );
-      }
-    } else {
-      debug(
-        `prepareScopeRegistration: preset has no scoped/${SUMMARY_ALIAS} entry`,
-      );
-    }
-
     if (models.length === 0) {
       debug("prepareScopeRegistration: no resolvable targets");
-      return { count: 0, mainAvailable, summaryAvailable };
+      return { count: 0, mainAvailable };
     }
     if (!mainAvailable) {
       debug("prepareScopeRegistration: scoped/main target is not resolvable");
-      return { count: 0, mainAvailable, summaryAvailable };
+      return { count: 0, mainAvailable };
     }
 
     const failure = await validateTargetCredentials(
@@ -949,16 +808,15 @@ export default function scopeProvider(pi: any): void {
       concreteModels,
     );
     if (failure) {
-      return { count: 0, mainAvailable, summaryAvailable, failure };
+      return { count: 0, mainAvailable, failure };
     }
 
     debug(
-      `prepareScopeRegistration: preset="${mapping.preset}" models=[${models.map((x) => x.id).join(",")}] summary=${summaryAvailable}`,
+      `prepareScopeRegistration: preset="${mapping.preset}" models=[${models.map((x) => x.id).join(",")}]`,
     );
     return {
       count: models.length,
       mainAvailable,
-      summaryAvailable,
       targets,
       warnings: resolution.warnings,
       concreteModels,
@@ -1051,7 +909,6 @@ export default function scopeProvider(pi: any): void {
     return {
       count: SCOPE_IDS.length,
       mainAvailable: true,
-      summaryAvailable: true,
       concreteModels: {},
       providerConfig: stubProviderConfig(
         "Scoped (none)",
@@ -1074,99 +931,6 @@ export default function scopeProvider(pi: any): void {
     state.targets = registration.targets ?? mapping.targets;
     state.candidates = mapping.candidates;
     state.concreteModels = registration.concreteModels ?? {};
-  }
-
-  /** Snapshot the preset's dedicated summary target before asynchronous resolution begins. */
-  function snapshotSummaryTarget(ctx: any): ScopedSummaryTarget | undefined {
-    const aliasModel = ctx.model;
-    // The none scope has no static summary target: summaries follow the
-    // selected model at the session's current thinking level. In none scope
-    // the session model is usually concrete (entry unscopes it), so this check
-    // runs before the scoped-session gate.
-    if (state.preset === NONE_SCOPE) {
-      const follow = followedModel();
-      if (!follow) {
-        throw new Error(
-          `scope none has no selected model for ${SUMMARY_ALIAS}; pick a model with the model picker`,
-        );
-      }
-      const followed = ctx.modelRegistry.find(follow.provider, follow.id);
-      if (!followed) {
-        throw new Error(
-          `selected model ${follow.provider}/${follow.id} is unavailable for ${SUMMARY_ALIAS}`,
-        );
-      }
-      return {
-        alias: SUMMARY_ALIAS,
-        entry: { model: `${follow.provider}/${follow.id}` },
-        target: { provider: follow.provider, id: follow.id },
-        model: { ...followed },
-        thinkingLevel: ctx.thinkingLevel as SummaryThinkingLevel,
-      };
-    }
-
-    // Direct non-scoped sessions keep Pi's native summary behavior.
-    if (!aliasModel || aliasModel.provider !== "scoped") return undefined;
-
-    // Scope-provider's compaction path is opt-in (PI_SCOPE_SUMMARY_COMPACTION);
-    // when enabled, scoped sessions summarize through the preset's dedicated
-    // target, independent of the active work alias. A missing or unavailable
-    // target fails the summary rather than falling back to the work model.
-    const alias = SUMMARY_ALIAS;
-    const entry = state.entries[alias];
-    const target = state.targets[alias];
-    if (!entry || !target) {
-      throw new Error(
-        `preset "${state.preset}" has no scoped/${alias} target; check the scopeProvider settings`,
-      );
-    }
-
-    if (target.provider === "scoped") {
-      throw new Error("scoped/summary must target a concrete model");
-    }
-    const model = ctx.modelRegistry.find(target.provider, target.id);
-    if (!model) {
-      throw new Error(
-        `concrete target ${target.provider}/${target.id} is unavailable`,
-      );
-    }
-
-    return {
-      alias,
-      entry: { ...entry },
-      target: { ...target },
-      model: { ...model },
-      thinkingLevel: (entry.thinking ??
-        ctx.thinkingLevel) as SummaryThinkingLevel,
-    };
-  }
-
-  function reportSummaryFailure(
-    pi: any,
-    operation: string,
-    target: ScopedSummaryTarget | undefined,
-    error: unknown,
-  ): void {
-    const concrete =
-      state.preset === NONE_SCOPE
-        ? "the followed model (scope none)"
-        : target
-          ? `${target.target.provider}/${target.target.id}`
-          : "the configured scoped target";
-    const detail = error instanceof Error ? error.message : String(error);
-    try {
-      publishScopeNote(
-        pi,
-        `scope: ERROR — ${operation} with ${concrete} failed: ${detail}. Check the target model and credentials, then retry.`,
-        true,
-      );
-    } catch (reportError) {
-      const reportDetail =
-        reportError instanceof Error ? reportError.message : String(reportError);
-      debug(
-        `${operation}: could not report failure for ${concrete}: ${reportDetail}; original failure: ${detail}`,
-      );
-    }
   }
 
   /** Capture all mutable scope state before a provider replacement. */
@@ -1408,12 +1172,28 @@ export default function scopeProvider(pi: any): void {
 
   /** The entry-failure advice: keep following an available picked model, else ask for a pick. */
   function followedModelNote(): string {
-    const follow = followedModel();
+    const follow = choices.followModel;
     if (follow && scopeRegistry?.find(follow.provider, follow.id)) {
       return `; scoped requests keep following ${follow.provider}/${follow.id} until you pick a model`;
     }
     return "; pick a model with the model picker";
   }
+}
+
+/**
+ * Set up a guest session: it registers nothing and serves its scoped requests
+ * through the host's provider in the shared registry. It only applies the
+ * host's thinking level for its scoped alias, like a host refresh would.
+ */
+function registerGuest(pi: any, host: ScopeHost, source: string): void {
+  debug(`factory[${source}]: guest of the running scope host`);
+  pi.on("session_start", (_event: any, ctx: any) => {
+    const model = ctx.model;
+    if (model?.provider !== "scoped") return;
+    const thinking = host.thinking(model.id);
+    if (thinking) pi.setThinkingLevel(thinking);
+    debug(`session_start[${source}]: guest on scoped/${model.id} thinking=${thinking ?? "unchanged"}`);
+  });
 }
 
 function debug(msg: string): void {

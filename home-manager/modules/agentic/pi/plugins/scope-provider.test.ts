@@ -1,5 +1,5 @@
-// Unit tests for the scope-provider extension's routing, selection, rollback,
-// and summary logic, run against a fake Pi registry and settings (mock.module).
+// Unit tests for the scope-provider extension's routing, selection and rollback
+// logic, run against a fake Pi registry and settings (mock.module).
 // End-to-end behavior inside a real Pi runtime — real-agent request dispatch
 // and cross-session preset inheritance — is out of scope for this suite.
 
@@ -41,7 +41,6 @@ type TestStreamEvent =
   | { type: "done"; message: string }
   | { type: "error"; reason: TestStreamError["stopReason"]; error: TestStreamError };
 type TestStream = AsyncIterable<TestStreamEvent> & { result: () => Promise<TestStreamResult> };
-type SummaryHandler = (event: any, ctx: TestContext) => Promise<any>;
 type Model = {
   provider: string;
   id: string;
@@ -186,7 +185,7 @@ class TestRegistry {
   }
   async getApiKeyAndHeaders(model: Model): Promise<RequestAuth> {
     const resolve = this.requestAuth.get(`${model.provider}/${model.id}`);
-    if (!resolve) return { ok: true, apiKey: `${model.provider}-summary-key` };
+    if (!resolve) return { ok: true, apiKey: `${model.provider}-request-key` };
     return resolve();
   }
 
@@ -279,7 +278,6 @@ type Harness = {
     description: string;
     handler: ScopeShortcut;
   }>;
-  summaryHandlers: Record<string, SummaryHandler[]>;
   messages: string[];
   entries: ScopeEntryNotice[];
   sessionEntries: SessionEntry[];
@@ -304,13 +302,6 @@ type Harness = {
 
 let agentDir = "";
 let testDir = "";
-let compactCalls: any[] = [];
-let treeCalls: any[] = [];
-let compactResult: any;
-let treeResult: any;
-let compactFailure: Error | undefined;
-let treeFailure: Error | undefined;
-let retrySettings = { enabled: true, maxRetries: 3, baseDelayMs: 2000 };
 
 // Record raw adapter calls so fail-closed cases can rule out a fallback.
 let apiStreamCalls: Array<[any, unknown, unknown]> = [];
@@ -373,38 +364,8 @@ mock.module("../lib/fuzzy-selector.ts", () => ({
   },
 }));
 
-// Native helpers call streamFn for each attempt with their own routing ID.
-async function summaryAttempt(model: Model, streamFn: ProviderConfig["streamSimple"], signal: AbortSignal) {
-  if (!streamFn) return;
-  const response = await streamFn(model, {} as TestContext, {
-    signal, sessionId: "summary-route", cacheRetention: "none",
-  }).result();
-  if (typeof response !== "string") throw new Error(response.errorMessage);
-}
-
 mock.module("@earendil-works/pi-coding-agent", () => ({
   getAgentDir: () => agentDir,
-  SettingsManager: {
-    create: () => ({
-      getRetrySettings: () => ({ ...retrySettings }),
-      getBranchSummarySettings: () => ({
-        reserveTokens: 4321,
-        skipPrompt: false,
-      }),
-    }),
-  },
-  compact: async (...args: any[]) => {
-    compactCalls.push(args);
-    if (compactFailure) throw compactFailure;
-    await summaryAttempt(args[1], args[7], args[5]);
-    return compactResult;
-  },
-  generateBranchSummary: async (...args: any[]) => {
-    treeCalls.push(args);
-    if (treeFailure) throw treeFailure;
-    await summaryAttempt(args[1].model, args[1].streamFn, args[1].signal);
-    return treeResult;
-  },
 }));
 
 beforeEach(() => {
@@ -413,43 +374,9 @@ beforeEach(() => {
   process.env.PI_SCOPE = "codex";
   delete process.env.PI_SCOPE_REWRITE;
   delete process.env.PI_SCOPE_LOG;
-  delete process.env.PI_SCOPE_SUMMARY_COMPACTION;
   delete (globalThis as Record<string, unknown>).__PI_SCOPE_SEQ__;
-  delete (globalThis as any).__PI_SCOPE_OWNER__;
-  compactCalls = [];
-  treeCalls = [];
+  delete (globalThis as any).__PI_SCOPE_HOST__;
   apiStreamCalls = [];
-  compactResult = {
-    summary: "compacted summary",
-    firstKeptEntryId: "kept-1",
-    tokensBefore: 9876,
-    estimatedTokensAfter: 1234,
-    usage: {
-      input: 10,
-      output: 20,
-      cacheRead: 3,
-      cacheWrite: 4,
-      totalTokens: 37,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-    },
-    details: { readFiles: ["read.ts"], modifiedFiles: ["changed.ts"] },
-  };
-  treeResult = {
-    summary: "branch summary",
-    usage: {
-      input: 7,
-      output: 8,
-      cacheRead: 1,
-      cacheWrite: 2,
-      totalTokens: 18,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-    },
-    readFiles: ["branch-read.ts"],
-    modifiedFiles: ["branch-write.ts"],
-  };
-  compactFailure = undefined;
-  treeFailure = undefined;
-  retrySettings = { enabled: true, maxRetries: 3, baseDelayMs: 2000 };
 });
 
 afterEach(() => {
@@ -468,6 +395,8 @@ async function createHarness(
     mode?: TestContext["mode"];
     factory?: Harness["factory"];
     reason?: string;
+    // Shared with another harness, like a sub-agent reusing its parent's registry.
+    registry?: TestRegistry;
   } = {},
 ): Promise<Harness> {
   writeFileSync(
@@ -475,7 +404,10 @@ async function createHarness(
     JSON.stringify({ scopeProvider: config }),
   );
 
-  const registry = new TestRegistry();
+  // A harness with its own registry stands for a separate Pi process, which
+  // has no running scope host; a shared registry makes it a sub-agent.
+  if (!options.registry) delete (globalThis as any).__PI_SCOPE_HOST__;
+  const registry = options.registry ?? new TestRegistry();
   for (const model of options.models ?? [])
     registry.models.set(`${model.provider}/${model.id}`, model);
   for (const [provider, apiKey] of Object.entries(options.apiKeys ?? {}))
@@ -508,7 +440,6 @@ async function createHarness(
     description: string;
     handler: ScopeShortcut;
   }> = [];
-  const summaryHandlers: Record<string, SummaryHandler[]> = {};
   const mode = options.mode ?? (options.parentSession ? "print" : "tui");
   const factory = options.factory ??
     (await import(`./scope-provider.ts?${crypto.randomUUID()}`)).default;
@@ -568,7 +499,6 @@ async function createHarness(
     registeredEvents: [],
     commandDescription: "",
     shortcuts,
-    summaryHandlers,
     messages,
     entries,
     sessionEntries,
@@ -609,12 +539,6 @@ async function createHarness(
       if (event === "session_compact") compact = handler as () => void;
       if (event === "model_select")
         modelSelect = handler as (event: any, ctx: TestContext) => void;
-      if (
-        event === "session_before_compact" ||
-        event === "session_before_tree"
-      ) {
-        (summaryHandlers[event] ??= []).push(handler as SummaryHandler);
-      }
     },
     registerCommand: (
       name: string,
@@ -672,7 +596,9 @@ async function createHarness(
   harness.factoryConfig = cloneProviderConfig(
     registry.getRegisteredProviderConfig("scoped"),
   );
-  if (!sessionStart || !beforeAgentStart || !compact || !command || !completions)
+  // A guest registers only session_start; the remaining stubs reject use.
+  const host = Boolean(beforeAgentStart && compact && command && completions);
+  if (!sessionStart || (!options.registry && !host))
     throw new Error("scope extension did not register its handlers");
   harness.sessionStart = sessionStart;
   harness.modelSelect = (event: any, ctx: TestContext) => {
@@ -681,10 +607,12 @@ async function createHarness(
     modelSelect(event, ctx);
   };
   harness.startSession = () => harness.sessionStart({ reason: options.reason ?? "startup" }, harness.ctx);
-  harness.beforeAgentStart = () => beforeAgentStart?.(undefined, harness.ctx);
-  harness.compact = compact;
-  harness.command = command;
-  harness.completions = completions;
+  if (host) {
+    harness.beforeAgentStart = () => beforeAgentStart?.(undefined, harness.ctx);
+    harness.compact = compact!;
+    harness.command = command!;
+    harness.completions = completions!;
+  }
   if (!options.deferSessionStart) await harness.startSession();
   return harness;
 }
@@ -743,21 +671,19 @@ function target(provider: string, id: string, name: string): Model {
 const presets: ScopeConfig = {
   codex: {
     main: { model: "old/old-main" },
-    remap: { "scoped/summary": { model: "old/old-main", thinking: "low" } },
+    remap: {},
   },
   noauth: {
     main: { model: "noauth/noauth-main" },
-    remap: { "scoped/summary": { model: "noauth/noauth-main", thinking: "low" } },
+    remap: {},
   },
   unavailable: {
     main: { model: "missing/missing-main" },
-    remap: {
-      "scoped/summary": { model: "missing/missing-main", thinking: "low" },
-    },
+    remap: {},
   },
   local: {
     main: { model: "next/next-main" },
-    remap: { "scoped/summary": { model: "next/next-main", thinking: "low" } },
+    remap: {},
   },
 };
 
@@ -767,7 +693,7 @@ const defaultPresets: ScopeConfig = {
   ...presets,
   go: {
     main: { model: "golang/go-main" },
-    remap: { "scoped/summary": { model: "golang/go-main", thinking: "low" } },
+    remap: {},
   },
 };
 
@@ -775,18 +701,18 @@ const selectorPresets: ScopeConfig = {
   ...presets,
   local: {
     main: { model: "next/next-main", thinking: "high" },
-    remap: { "scoped/summary": { model: "next/next-main", thinking: "low" } },
+    remap: {},
   },
 };
 
 const shortcutPresets: ScopeConfig = {
   codex: {
     main: { model: "old/old-main", thinking: "medium" },
-    remap: { "scoped/summary": { model: "old/old-main", thinking: "low" } },
+    remap: {},
   },
   local: {
     main: { model: "next/next-main", thinking: "high" },
-    remap: { "scoped/summary": { model: "next/next-main", thinking: "low" } },
+    remap: {},
   },
 };
 
@@ -796,7 +722,6 @@ const markerPresets: ScopeConfig = {
     remap: {
       "scoped/junior": { model: "old/old-junior", thinking: "high" },
       "scoped/mid": { model: "old/old-main" },
-      "scoped/summary": { model: "old/old-junior", thinking: "low" },
     },
   },
   local: {
@@ -804,7 +729,6 @@ const markerPresets: ScopeConfig = {
     remap: {
       "scoped/junior": { model: "next/next-junior", thinking: "low" },
       "scoped/mid": { model: "next/next-main" },
-      "scoped/summary": { model: "next/next-junior", thinking: "low" },
     },
   },
 };
@@ -816,7 +740,6 @@ const aliasPresets: ScopeConfig = {
     main: { model: "old/old-main", thinking: "high" },
     remap: {
       "scoped/principal": { model: "old/old-main", thinking: "medium" },
-      "scoped/summary": { model: "old/old-main", thinking: "low" },
     },
   },
   local: {
@@ -824,7 +747,6 @@ const aliasPresets: ScopeConfig = {
     remap: {
       "scoped/principal": { model: "next/next-main", thinking: "xhigh" },
       "scoped/junior": { model: "next/next-junior" },
-      "scoped/summary": { model: "next/next-main", thinking: "low" },
     },
   },
 };
@@ -844,19 +766,6 @@ function scopedNames(harness: Harness): Record<string, string> {
       (model) => [model.id, model.name],
     ),
   );
-}
-
-function ownerChoices(): Record<string, unknown> {
-  return (globalThis as any).__PI_SCOPE_OWNER__;
-}
-
-function processState(): Record<string, unknown> {
-  const globals = ownerChoices();
-  return {
-    activePreset: globals.activePreset,
-    upgradedPreset: globals.upgradedPreset,
-    rewriteDisabled: globals.rewriteDisabled,
-  };
 }
 
 function modelIdentity(model: Model | undefined):
@@ -928,7 +837,6 @@ test("scope shortcut cancellation keeps the current scope unchanged", async () =
   expect(harness.statuses).toEqual([{ key: "scope", value: "scope:codex" }]);
   expect(harness.entries).toEqual([]);
   expect(harness.messages).toEqual([]);
-  expect(ownerChoices().activePreset).toBe("codex");
 });
 
 test("scope shortcut selecting the current preset preserves no-op feedback", async () => {
@@ -1017,8 +925,6 @@ test("scope shortcut opens configured order and switches only after selection", 
   );
   expect(harness.ctx.model).toEqual({ provider: "scoped", id: "main" });
   expect(harness.ctx.thinkingLevel).toBe("high");
-  expect(ownerChoices().activePreset).toBe("local");
-  expect(ownerChoices().upgradedPreset).toBe("local");
   expect(harness.statuses).toEqual([
     { key: "scope", value: "scope:codex" },
     { key: "scope", value: "scope:local" },
@@ -1047,8 +953,6 @@ test("scope shortcut opens configured order and switches only after selection", 
   );
   expect(harness.ctx.model).toEqual({ provider: "scoped", id: "main" });
   expect(harness.ctx.thinkingLevel).toBe("medium");
-  expect(ownerChoices().activePreset).toBe("codex");
-  expect(ownerChoices().upgradedPreset).toBe("codex");
   expect(harness.statuses).toEqual([
     { key: "scope", value: "scope:codex" },
     { key: "scope", value: "scope:local" },
@@ -1098,8 +1002,6 @@ test("a failed shortcut scope selection keeps the existing transaction rollback"
   );
   expect(harness.ctx.model).toEqual({ provider: "scoped", id: "main" });
   expect(harness.ctx.thinkingLevel).toBe("medium");
-  expect(ownerChoices().activePreset).toBe("codex");
-  expect(ownerChoices().upgradedPreset).toBe("codex");
   expect(harness.statuses).toEqual([{ key: "scope", value: "scope:codex" }]);
   await expect(scopedStream(harness)).resolves.toBe("old-stream");
   expect(harness.entries).toEqual([
@@ -1146,14 +1048,12 @@ test("persists an explicit launch scope and restores its concrete mappings", asy
       main: { model: "old/old-main" },
       remap: {
         "scoped/mid": { model: "old/old-main" },
-        "scoped/summary": { model: "old/old-main", thinking: "low" },
       },
     },
     go: {
       main: { model: "golang/go-main" },
       remap: {
         "scoped/mid": { model: "golang/go-mid" },
-        "scoped/summary": { model: "golang/go-main", thinking: "low" },
       },
     },
   };
@@ -1209,14 +1109,12 @@ test("restores the latest valid persisted preset into concrete main and mid targ
       main: { model: "old/old-main" },
       remap: {
         "scoped/mid": { model: "old/old-main" },
-        "scoped/summary": { model: "old/old-main", thinking: "low" },
       },
     },
     local: {
       main: { model: "deskapp/qwen3.8-27b" },
       remap: {
         "scoped/mid": { model: "deskapp/qwen3.8-27b" },
-        "scoped/summary": { model: "deskapp/qwen3.8-27b", thinking: "low" },
       },
     },
   };
@@ -1301,7 +1199,7 @@ test("factory stubs mark only the scoped/main alias", async () => {
   });
 });
 
-test("resolves scoped/main in each fresh registry before session_start", async () => {
+test("a sub-agent uses the host's committed preset from load through session_start", async () => {
   // These IDs, keys, and names are synthetic full-thinking fixtures. Production
   // codex maps to openai-codex/gpt-5.6-sol (catalog name "GPT-5.6 Sol [S]")
   // with medium effort; local maps to deskapp/qwen3.8-27b (catalog name
@@ -1337,30 +1235,20 @@ test("resolves scoped/main in each fresh registry before session_start", async (
     });
     await first.command(scenario.preset, first.ctx);
 
-    expect(processState()).toEqual({
-      activePreset: scenario.preset,
-      upgradedPreset: scenario.preset,
-      rewriteDisabled: false,
-    });
+    expect(first.statuses.at(-1)?.value).toBe(`scope:${scenario.preset}`);
     expect(modelIdentity(first.registry.find("scoped", "main"))).toEqual({
       provider: "scoped",
       id: "main",
       name: scenario.expected.name,
     });
 
-    const second = await createHarness(shortcutPresets, {
-      mode: "print",
-      models: [
-        target("old", "old-main", "Cloud main model"),
-        target("next", "next-main", "Local main model"),
-      ],
-      deferSessionStart: true,
-    });
+    const second = await startChild(first, shortcutPresets, { deferSessionStart: true });
+    second.ctx.thinkingLevel = "low";
 
     expect(modelIdentity(second.registry.find("scoped", "main"))).toEqual({
       provider: "scoped",
       id: "main",
-      name: "scoped/main (preset stub, upgraded at session start) [S]",
+      name: scenario.expected.name,
     });
 
     await second.startSession();
@@ -1378,11 +1266,8 @@ test("resolves scoped/main in each fresh registry before session_start", async (
       model: scenario.expected.targetModel,
     });
     expect(second.ctx.thinkingLevel).toBe(scenario.expected.thinking);
-    expect(processState()).toEqual({
-      activePreset: scenario.preset,
-      upgradedPreset: scenario.preset,
-      rewriteDisabled: false,
-    });
+    expect(second.statuses).toEqual([]);
+    expect(second.sessionEntries).toEqual([]);
   }
 });
 
@@ -1402,7 +1287,7 @@ test("resolves scoped/main when the concrete target uses a non-openai-completion
 });
 
 test("a sub-agent session on a scoped role alias applies the alias thinking, not the inherited parent level", async () => {
-  const harness = await createHarness(aliasPresets, {
+  const parent = await createHarness(aliasPresets, {
     models: [
       target("old", "old-main", "Cloud main model"),
       target("next", "next-main", "Local main model"),
@@ -1411,15 +1296,19 @@ test("a sub-agent session on a scoped role alias applies the alias thinking, not
     sessionEntries: [
       { type: "custom", customType: "scope-provider-state", data: { preset: "local" } },
     ],
-    deferSessionStart: true,
   });
-  harness.ctx.model = { provider: "scoped", id: "principal" };
-  harness.ctx.thinkingLevel = "medium";
 
-  await harness.startSession();
+  for (const [alias, thinking] of [["principal", "xhigh"], ["junior", "low"]] as const) {
+    const child = await startChild(parent, aliasPresets, { deferSessionStart: true });
+    child.ctx.model = { provider: "scoped", id: alias };
+    child.ctx.thinkingLevel = "low";
 
-  expect(harness.ctx.model).toEqual({ provider: "scoped", id: "principal" });
-  expect(harness.ctx.thinkingLevel).toBe("xhigh");
+    await child.startSession();
+
+    expect(child.ctx.model).toEqual({ provider: "scoped", id: alias });
+    expect(child.ctx.thinkingLevel).toBe(thinking);
+  }
+  expect(parent.ctx.thinkingLevel).toBe("medium");
 });
 
 test("a scoped role alias applies its own preset thinking on start and preset switch", async () => {
@@ -1567,9 +1456,6 @@ test("a UI selection uses configured order and the transactional switch path", a
   ]);
   expect(harness.ctx.model).toEqual({ provider: "scoped", id: "main" });
   expect(harness.ctx.thinkingLevel).toBe("high");
-  expect(ownerChoices().activePreset).toBe("local");
-  expect(ownerChoices().upgradedPreset).toBe("local");
-  expect(ownerChoices().rewriteDisabled).toBe(false);
   expect(harness.registry.find("scoped", "main")).toMatchObject({
     provider: "scoped",
     id: "main",
@@ -1634,11 +1520,6 @@ test("cancelling the UI selector is a complete no-op", async () => {
   const beforeStatuses = [...harness.statuses];
   const beforeEntries = [...harness.entries];
   const beforeStream = await scopedStream(harness);
-  const beforeProcess = {
-    activePreset: ownerChoices().activePreset,
-    upgradedPreset: ownerChoices().upgradedPreset,
-    rewriteDisabled: ownerChoices().rewriteDisabled,
-  };
 
   await harness.command("", harness.ctx);
 
@@ -1663,11 +1544,6 @@ test("cancelling the UI selector is a complete no-op", async () => {
     provider: "old",
     model: { provider: "old", id: "old-main" },
   });
-  expect({
-    activePreset: ownerChoices().activePreset,
-    upgradedPreset: ownerChoices().upgradedPreset,
-    rewriteDisabled: ownerChoices().rewriteDisabled,
-  }).toEqual(beforeProcess);
 });
 
 test("a selected current preset keeps direct same-preset behavior", async () => {
@@ -1859,7 +1735,6 @@ test("rejected persistence restores the visible preset as well as routing", asyn
   await expect(h.command("local", h.ctx)).rejects.toThrow("session storage unavailable");
   expect(h.statuses.at(-1)?.value).toBe("scope:codex");
   expect(await resolvedTarget(h, "main")).toBe("old/old-main");
-  expect(ownerChoices().activePreset).toBe("codex");
 });
 
 test("a failed registry rollback disables alias resolution and requires a restart", async () => {
@@ -1881,6 +1756,44 @@ test("a failed registry rollback disables alias resolution and requires a restar
   expect(apiStreamCalls).toEqual([]);
   expect(harness.statuses).toEqual([{ key: "scope", value: "scope:codex" }]);
   expect(harness.entries.at(-1)?.data.text).toContain("restart the session");
+});
+
+test("sub-agents stay fail-closed when the host cannot route", async () => {
+  // Failed startup: the host keeps its stubs and the child cannot repair them.
+  const failed = await createHarness(presets, { models: [] });
+  const child = await startChild(failed, presets);
+  await expect(scopedStream(child)).rejects.toThrow("no resolved target");
+  expect(failed.registry.getRegisteredProviderConfig("scoped")?.streamSimple).toBe(
+    failed.factoryConfig?.streamSimple,
+  );
+
+  // Rollback failure: the host disables routing, and its children with it.
+  const host = await createHarness(presets, {
+    models: [
+      target("old", "old-main", "Cloud main model"),
+      target("next", "next-main", "Local main model"),
+    ],
+  });
+  host.setStatusFailure = new Error("status failed");
+  host.providerConfigToReject = host.registry.getRegisteredProviderConfig("scoped");
+  await host.command("local", host.ctx);
+  const late = await startChild(host, presets);
+  await expect(scopedStream(late)).rejects.toThrow("provider rollback failed");
+  expect(host.registry.providerStreamCalls).toEqual([]);
+});
+
+test("a sub-agent's turn and compaction requests reach the same target with the same options", async () => {
+  const parent = await createHarness(markerPresets, { models: markerModels() });
+  const child = await startChild(parent, markerPresets);
+  const options = { reasoning: "high", sessionId: "child" };
+
+  await scopedStream(child, "junior", options);
+  await scopedStream(child, "junior", options);
+
+  const [turn, compaction] = parent.registry.providerStreamCalls;
+  expect(compaction.model).toBe(turn.model);
+  expect(compaction.options).toEqual(turn.options);
+  expect(turn.options).toEqual({ ...options, apiKey: "old-request-key" });
 });
 
 test("repeated switches refresh scoped/main and preserve concrete selections", async () => {
@@ -1964,13 +1877,49 @@ test("scoped streamSimple delegates parent and child aliases to exact concrete t
   expect(mainCall?.options).toEqual({
     reasoning: "medium",
     sessionId: "session-abc",
-    apiKey: "old-summary-key",
+    apiKey: "old-request-key",
   });
   expect(juniorCall?.options).toEqual({
     sessionId: "session-abc",
-    apiKey: "old-summary-key",
+    apiKey: "old-request-key",
   });
   expect(mainOptions).toEqual({ reasoning: "medium" });
+});
+
+// Sub-agents reuse the parent's model registry: their extension load and
+// session_start happen while the parent keeps serving requests.
+async function startChild(
+  parent: Harness,
+  config: ScopeConfig,
+  options: Parameters<typeof createHarness>[1] = {},
+): Promise<Harness> {
+  return createHarness(config, {
+    mode: "print",
+    ...options,
+    registry: parent.registry,
+  });
+}
+
+function scopedHook(harness: Harness): unknown {
+  return harness.registry.getRegisteredProviderConfig("scoped")?.streamSimple;
+}
+
+test("a sub-agent's load and start keep the parent's provider and routing", async () => {
+  const parent = await createHarness(markerPresets, { models: markerModels() });
+  const hook = scopedHook(parent);
+  const providerConfig = parent.registry.getRegisteredProviderConfig("scoped");
+
+  const child = await startChild(parent, markerPresets, { deferSessionStart: true });
+  await expect(scopedStream(parent, "main")).resolves.toBe("old-stream");
+  expect(scopedHook(parent)).toBe(hook);
+
+  await child.startSession();
+  expect(parent.registry.getRegisteredProviderConfig("scoped")).toBe(providerConfig);
+  await expect(scopedStream(parent, "junior")).resolves.toBe("old-stream");
+  expect(parent.registry.providerStreamCalls.map((call) => call.model.id)).toEqual([
+    "old-main",
+    "old-junior",
+  ]);
 });
 
 test("child remaps use fresh target auth and preserve non-auth caller options", async () => {
@@ -1980,7 +1929,6 @@ test("child remaps use fresh target auth and preserve non-auth caller options", 
       main: { model: "old/old-main" },
       remap: {
         "scoped/junior": { model: "golang/go-junior" },
-        "scoped/summary": { model: "old/old-main", thinking: "low" },
       },
     },
   }, {
@@ -2031,7 +1979,7 @@ test("child remaps use fresh target auth and preserve non-auth caller options", 
   await expect(scopedStream(harness)).resolves.toBe("old-stream");
   expect(lastTargetCall(harness)).toMatchObject({
     provider: "old",
-    options: { apiKey: "old-summary-key", sessionId: "session-abc" },
+    options: { apiKey: "old-request-key", sessionId: "session-abc" },
   });
 });
 
@@ -2063,7 +2011,6 @@ test("a remap auth failure affects only its request and recovers without a scope
       main: { model: "old/old-main" },
       remap: {
         "scoped/junior": { model: "golang/go-junior" },
-        "scoped/summary": { model: "old/old-main", thinking: "low" },
       },
     },
   }, {
@@ -2074,7 +2021,7 @@ test("a remap auth failure affects only its request and recovers without a scope
     requestAuth: {
       "old/old-main": async () => {
         authLookups.push("old/old-main");
-        return { ok: true, apiKey: "old-summary-key" };
+        return { ok: true, apiKey: "old-request-key" };
       },
       "golang/go-junior": async () => {
         authLookups.push("golang/go-junior");
@@ -2107,7 +2054,7 @@ test("a remap auth failure affects only its request and recovers without a scope
   expect(harness.registry.providerStreamCalls.map(({ provider, options }) => [provider, options]))
     .toEqual([
       ["golang", { sessionId: "session-abc", apiKey: "first-key" }],
-      ["old", { sessionId: "session-abc", apiKey: "old-summary-key" }],
+      ["old", { sessionId: "session-abc", apiKey: "old-request-key" }],
       ["golang", { sessionId: "session-abc", apiKey: "recovered-key" }],
     ]);
 });
@@ -2206,7 +2153,6 @@ test("a remap-only target without credentials fails registration with a clear er
       main: { model: "old/old-main" },
       remap: {
         "scoped/junior": { model: "golang/go-junior" },
-        "scoped/summary": { model: "old/old-main", thinking: "low" },
       },
     },
   }, {
@@ -2261,563 +2207,15 @@ test("a target preset pointing at the scoped provider rejects as a cycle", async
   expect(harness.registry.providerStreamCalls).toEqual([]);
 });
 
-test("registers one native summary handler per event and declines direct models", async () => {
+test("leaves compaction and /tree summaries to Pi on the session model", async () => {
   const harness = await createHarness(presets, {
     models: [target("old", "old-main", "Cloud main model")],
   });
-  expect(harness.summaryHandlers.session_before_compact).toHaveLength(1);
-  expect(harness.summaryHandlers.session_before_tree).toHaveLength(1);
 
-  harness.ctx.model = { provider: "old", id: "old-main" };
-  const signal = new AbortController().signal;
-  await expect(
-    harness.summaryHandlers.session_before_compact[0](
-      { preparation: {}, signal },
-      harness.ctx,
-    ),
-  ).resolves.toBeUndefined();
-  await expect(
-    harness.summaryHandlers.session_before_tree[0](
-      {
-        preparation: { userWantsSummary: true, entriesToSummarize: [{}] },
-        signal,
-      },
-      harness.ctx,
-    ),
-  ).resolves.toBeUndefined();
-  expect(compactCalls).toEqual([]);
-  expect(treeCalls).toEqual([]);
-});
-
-test("passes native compaction state and exact concrete request configuration through unchanged", async () => {
-  process.env.PI_SCOPE_SUMMARY_COMPACTION = "1";
-  const concrete = {
-    ...target("old", "old-main", "Cloud main model"),
-    thinkingLevelMap: { high: "xhigh" },
-  };
-  const harness = await createHarness(
-    {
-      codex: {
-        main: { model: "old/old-main", thinking: "high" },
-        remap: { "scoped/summary": { model: "old/old-main", thinking: "high" } },
-      },
-    },
-    {
-      models: [concrete],
-      requestAuth: {
-        "old/old-main": {
-          ok: true,
-          apiKey: "resolved-key",
-          baseUrl: "https://resolved.test/v1",
-          headers: { "x-auth": "resolved" },
-          env: { AUTH_ENV: "resolved" },
-        },
-      },
-    },
-  );
-  const preparation = {
-    firstKeptEntryId: "kept-1",
-    messagesToSummarize: [{ role: "user", content: "old" }],
-    turnPrefixMessages: [{ role: "user", content: "split" }],
-    isSplitTurn: true,
-    tokensBefore: 9876,
-    previousSummary: "previous summary",
-    fileOps: { read: ["read.ts"], modified: ["changed.ts"] },
-    settings: { enabled: true, reserveTokens: 123, keepRecentTokens: 456 },
-  };
-  const controller = new AbortController();
-
-  const result = await harness.summaryHandlers.session_before_compact[0](
-    {
-      preparation,
-      customInstructions: "focus on decisions",
-      reason: "overflow",
-      willRetry: true,
-      signal: controller.signal,
-    },
-    harness.ctx,
-  );
-
-  expect(result).toEqual({ compaction: compactResult });
-  expect(lastTargetCall(harness)).toMatchObject({
-    model: { ...concrete, baseUrl: "https://resolved.test/v1" },
-    options: { apiKey: "resolved-key", headers: { "x-auth": "resolved" }, env: { AUTH_ENV: "resolved" } },
-  });
-  expect(compactCalls).toEqual([
-    [
-      preparation,
-      concrete,
-      undefined,
-      undefined,
-      "focus on decisions",
-      controller.signal,
-      "high",
-      expect.any(Function),
-      undefined,
-      { enabled: true, maxRetries: 3, baseDelayMs: 2000 },
-    ],
-  ]);
-});
-
-test("summary attempts rotate credentials and keep Pi's routing options", async () => {
-  const h = await createListHarness(["qwen"]);
-  const signal = new AbortController().signal;
-  const event = { preparation: { userWantsSummary: true, entriesToSummarize: [{}] }, signal };
-  await h.summaryHandlers.session_before_tree[0](event, h.ctx);
-  const options = treeCalls[0][1];
-  expect(options.thinkingLevel).toBe("off");
-  h.registry.requestAuth.set("desk/qwen", async () => ({ ok: true, apiKey: "rotated" }));
-  await summaryAttempt(options.model, options.streamFn, signal);
-  expect(h.registry.providerStreamCalls.map(c => c.options)).toEqual(
-    ["desk-summary-key", "rotated"].map(apiKey => ({
-      apiKey, signal, sessionId: "summary-route", cacheRetention: "none",
-    })),
-  );
-});
-
-test("passes branch instructions, reserve, retry, usage and file details through native generation", async () => {
-  const concrete = target("old", "old-main", "Cloud main model");
-  const harness = await createHarness(presets, {
-    models: [concrete],
-    requestAuth: {
-      "old/old-main": {
-        ok: true,
-        apiKey: "tree-key",
-        headers: { "x-tree": "yes" },
-        env: { TREE_ENV: "yes" },
-      },
-    },
-  });
-  const entries = [{ type: "message", id: "entry-1" }];
-  const signal = new AbortController().signal;
-
-  const result = await harness.summaryHandlers.session_before_tree[0](
-    {
-      preparation: {
-        userWantsSummary: true,
-        entriesToSummarize: entries,
-        customInstructions: "tree focus",
-        replaceInstructions: true,
-      },
-      signal,
-    },
-    harness.ctx,
-  );
-
-  expect(treeCalls).toEqual([
-    [
-      entries,
-      {
-        model: concrete,
-        thinkingLevel: "low",
-        streamFn: expect.any(Function),
-        signal,
-        customInstructions: "tree focus",
-        replaceInstructions: true,
-        reserveTokens: 4321,
-        retry: { enabled: true, maxRetries: 3, baseDelayMs: 2000 },
-      },
-    ],
-  ]);
-  expect(lastTargetCall(harness)?.options).toMatchObject({
-    apiKey: "tree-key", headers: { "x-tree": "yes" }, env: { TREE_ENV: "yes" },
-  });
-  expect(result).toEqual({
-    summary: {
-      summary: "branch summary",
-      usage: treeResult.usage,
-      details: {
-        readFiles: ["branch-read.ts"],
-        modifiedFiles: ["branch-write.ts"],
-      },
-    },
-  });
-});
-
-test("declines tree generation when no summary is requested or there are no entries", async () => {
-  const harness = await createHarness(presets, {
-    models: [target("old", "old-main", "Cloud main model")],
-  });
-  const signal = new AbortController().signal;
-
-  await expect(
-    harness.summaryHandlers.session_before_tree[0](
-      {
-        preparation: { userWantsSummary: false, entriesToSummarize: [{}] },
-        signal,
-      },
-      harness.ctx,
-    ),
-  ).resolves.toBeUndefined();
-  await expect(
-    harness.summaryHandlers.session_before_tree[0](
-      {
-        preparation: { userWantsSummary: true, entriesToSummarize: [] },
-        signal,
-      },
-      harness.ctx,
-    ),
-  ).resolves.toBeUndefined();
-  expect(treeCalls).toEqual([]);
-});
-
-test("compaction and branch summaries use the dedicated summary target, not the active work alias", async () => {
-  process.env.PI_SCOPE_SUMMARY_COMPACTION = "1";
-  const mainModel = target("old", "old-main", "Cloud main model");
-  const summaryModel = target("old", "old-junior", "Cloud junior model");
-  const harness = await createHarness(
-    {
-      codex: {
-        main: { model: "old/old-main", thinking: "xhigh" },
-        remap: {
-          "scoped/junior": { model: "old/old-junior", thinking: "off" },
-          "scoped/summary": { model: "old/old-junior", thinking: "low" },
-        },
-      },
-    },
-    {
-      models: [mainModel, summaryModel],
-      requestAuth: {
-        "old/old-main": { ok: true, apiKey: "main-key" },
-        "old/old-junior": { ok: true, apiKey: "summary-key" },
-      },
-    },
-  );
-  const signal = new AbortController().signal;
-
-  // Compaction routes to the dedicated summary model with its own thinking
-  // level, independent of the active scoped/main work alias.
-  await harness.summaryHandlers.session_before_compact[0](
-    { preparation: { firstKeptEntryId: "kept" }, signal },
-    harness.ctx,
-  );
-  expect(compactCalls).toHaveLength(1);
-  expect(compactCalls[0][1]).toEqual(summaryModel);
-  expect(lastTargetCall(harness)?.options).toMatchObject({ apiKey: "summary-key" });
-  expect(compactCalls[0][6]).toBe("low");
-
-  // Branch summaries use the same dedicated summary model and credentials.
-  await harness.summaryHandlers.session_before_tree[0](
-    {
-      preparation: { userWantsSummary: true, entriesToSummarize: [{}] },
-      signal,
-    },
-    harness.ctx,
-  );
-  expect(treeCalls).toHaveLength(1);
-  expect(treeCalls[0][1].model).toEqual(summaryModel);
-  expect(lastTargetCall(harness)?.options).toMatchObject({ apiKey: "summary-key" });
-});
-
-test("compaction yields by default so cached-compaction can use the session's cached prompt", async () => {
-  const harness = await createHarness(
-    {
-      codex: {
-        main: { model: "old/old-main", thinking: "xhigh" },
-        remap: { "scoped/summary": { model: "old/old-junior", thinking: "low" } },
-      },
-    },
-    {
-      models: [target("old", "old-main", "Cloud main model"), target("old", "old-junior", "Cloud junior model")],
-      requestAuth: {
-        "old/old-main": { ok: true, apiKey: "main-key" },
-        "old/old-junior": { ok: true, apiKey: "summary-key" },
-      },
-    },
-  );
-  const result = await harness.summaryHandlers.session_before_compact[0](
-    { preparation: { firstKeptEntryId: "kept" }, signal: new AbortController().signal },
-    harness.ctx,
-  );
-  expect(result).toBeUndefined();
-  expect(compactCalls).toEqual([]);
-});
-
-test("scoped/summary is validated but never exposed as a selectable work model", async () => {
-  const harness = await createHarness(markerPresets, {
-    models: markerModels(),
-  });
-  const names = scopedNames(harness);
-  expect(names.main).toBeDefined();
-  expect(names.junior).toBeDefined();
-  expect(names.summary).toBeUndefined();
-});
-
-test("a preset without a scoped/summary entry fails registration and keeps the stub", async () => {
-  const harness = await createHarness(
-    { codex: { main: { model: "old/old-main" }, remap: {} } },
-    {
-      models: [target("old", "old-main", "Cloud main model")],
-    },
-  );
-  expect(harness.entries.at(-1)?.data).toEqual({
-    text: 'scope: ERROR — preset "codex" has no resolvable scoped/summary target; compaction and /tree branch summaries would be cancelled. Check the scopeProvider settings and models.',
-    error: true,
-  });
-  expect(harness.messages).toEqual([]);
-  expect(scopedNames(harness).main).toBe(
-    "scoped/main (preset stub, upgraded at session start) [S]",
-  );
-});
-
-test("a scoped/summary target absent from the registry fails registration clearly", async () => {
-  const harness = await createHarness(
-    {
-      codex: {
-        main: { model: "old/old-main" },
-        remap: { "scoped/summary": { model: "old/old-missing", thinking: "low" } },
-      },
-    },
-    {
-      models: [target("old", "old-main", "Cloud main model")],
-    },
-  );
-  expect(harness.entries.at(-1)?.data).toEqual({
-    text: 'scope: ERROR — preset "codex" has no resolvable scoped/summary target; compaction and /tree branch summaries would be cancelled. Check the scopeProvider settings and models.',
-    error: true,
-  });
-  expect(harness.messages).toEqual([]);
-  expect(scopedNames(harness).main).toBe(
-    "scoped/main (preset stub, upgraded at session start) [S]",
-  );
-});
-
-test("a summary event cancels without native fallback when the dedicated target becomes unavailable", async () => {
-  process.env.PI_SCOPE_SUMMARY_COMPACTION = "1";
-  const mainModel = target("old", "old-main", "Cloud main model");
-  const summaryModel = target("old", "old-junior", "Cloud junior model");
-  const harness = await createHarness(
-    {
-      codex: {
-        main: { model: "old/old-main" },
-        remap: { "scoped/summary": { model: "old/old-junior", thinking: "low" } },
-      },
-    },
-    { models: [mainModel, summaryModel] },
-  );
-  harness.registry.models.delete("old/old-junior");
-  const signal = new AbortController().signal;
-  await expect(
-    harness.summaryHandlers.session_before_compact[0](
-      { preparation: {}, signal },
-      harness.ctx,
-    ),
-  ).resolves.toEqual({ cancel: true });
-  expect(compactCalls).toEqual([]);
-  expect(harness.entries.at(-1)?.data.text).toContain(
-    "concrete target old/old-junior is unavailable",
-  );
-  expect(harness.entries.at(-1)?.data.error).toBe(true);
-});
-
-test("summaries observe only committed targets across deferred failure and successful scope commit", async () => {
-  process.env.PI_SCOPE_SUMMARY_COMPACTION = "1";
-  let rejectCredential!: (error: Error) => void;
-  let credentialStarted!: () => void;
-  const started = new Promise<void>((resolve) => {
-    credentialStarted = resolve;
-  });
-  const pendingCredential = new Promise<string | undefined>(
-    (_resolve, reject) => {
-      rejectCredential = reject;
-    },
-  );
-  const oldModel = target("old", "old-main", "Cloud main model");
-  const nextModel = target("next", "next-main", "Local main model");
-  const harness = await createHarness(selectorPresets, {
-    apiKeys: {
-      old: "old-key",
-      next: async () => {
-        credentialStarted();
-        return pendingCredential;
-      },
-    },
-    models: [oldModel, nextModel],
-    requestAuth: {
-      "old/old-main": { ok: true, apiKey: "old-summary-key" },
-      "next/next-main": { ok: true, apiKey: "next-summary-key" },
-    },
-  });
-  const event = {
-    preparation: { firstKeptEntryId: "kept" },
-    signal: new AbortController().signal,
-  };
-
-  const switching = harness.command("local", harness.ctx);
-  const step = await Promise.race([
-    started.then(() => "validating credentials"),
-    switching.then(() => "switch finished"),
-  ]);
-  expect(step).toBe("validating credentials");
-  await harness.summaryHandlers.session_before_compact[0](event, harness.ctx);
-
-  expect(compactCalls).toHaveLength(1);
-  expect(compactCalls[0][1]).toEqual(oldModel);
-  expect(lastTargetCall(harness)?.options).toMatchObject({ apiKey: "old-summary-key" });
-  rejectCredential(new Error("credential lookup failed"));
-  await switching;
-  expect(harness.entries.at(-1)?.data.text).toContain(
-    "could not resolve credentials for next/next-main: credential lookup failed",
-  );
-  await expect(scopedStream(harness)).resolves.toBe("old-stream");
-  expect(lastTargetCall(harness)).toMatchObject({
-    provider: "old",
-    model: { provider: "old", id: "old-main" },
-  });
-
-  harness.registry.apiKeys.set("next", "next-key");
-  await harness.command("local", harness.ctx);
-  await harness.summaryHandlers.session_before_compact[0](event, harness.ctx);
-
-  expect(compactCalls).toHaveLength(2);
-  expect(compactCalls[1][1]).toEqual(nextModel);
-  expect(lastTargetCall(harness)?.options).toMatchObject({ apiKey: "next-summary-key" });
-  await expect(scopedStream(harness)).resolves.toBe("next-stream");
-  expect(lastTargetCall(harness)).toMatchObject({
-    provider: "next",
-    model: { provider: "next", id: "next-main" },
-  });
-});
-
-test("an in-flight summary keeps its target and thinking level across a scope switch", async () => {
-  process.env.PI_SCOPE_SUMMARY_COMPACTION = "1";
-  const authStarted = Promise.withResolvers<void>();
-  const finishAuth = Promise.withResolvers<RequestAuth>();
-  const oldModel = target("old", "old-main", "Cloud main model");
-  const nextModel = target("next", "next-main", "Local main model");
-  const harness = await createHarness({
-    codex: {
-      main: { model: "old/old-main" },
-      remap: { "scoped/summary": { model: "old/old-main" } },
-    },
-    local: {
-      main: { model: "next/next-main", thinking: "high" },
-      remap: { "scoped/summary": { model: "next/next-main" } },
-    },
-  }, {
-    models: [oldModel, nextModel],
-  });
-  harness.registry.requestAuth.set("old/old-main", async () => {
-    authStarted.resolve();
-    return finishAuth.promise;
-  });
-  const event = {
-    preparation: { firstKeptEntryId: "kept" },
-    signal: new AbortController().signal,
-  };
-  const inFlight = harness.summaryHandlers.session_before_compact[0](event, harness.ctx);
-  await authStarted.promise;
-  await harness.command("local", harness.ctx);
-  expect(harness.ctx.thinkingLevel).toBe("high");
-  finishAuth.resolve({ ok: true, apiKey: "old-summary-key" });
-  await inFlight;
-
-  expect(compactCalls[0][1]).toEqual(oldModel);
-  expect(lastTargetCall(harness)?.options).toMatchObject({ apiKey: "old-summary-key" });
-  expect(compactCalls[0][6]).toBe("medium");
-});
-
-test("reports auth and generation failures and cancels without alias fallback", async () => {
-  process.env.PI_SCOPE_SUMMARY_COMPACTION = "1";
-  const concrete = target("old", "old-main", "Cloud main model");
-  const authHarness = await createHarness(presets, {
-    apiKeys: { old: "old-key" },
-    models: [concrete],
-    requestAuth: { "old/old-main": { ok: false, error: "credential expired" } },
-  });
-  // Registration fails loud on the expired target credential before any request.
-  expect(authHarness.entries.at(0)?.data.text).toContain(
-    "could not resolve target credentials: old (credential expired)",
-  );
-  const signal = new AbortController().signal;
-  await expect(
-    authHarness.summaryHandlers.session_before_compact[0](
-      { preparation: {}, signal },
-      authHarness.ctx,
-    ),
-  ).resolves.toEqual({ cancel: true });
-  expect(authHarness.registry.providerStreamCalls).toEqual([]);
-  expect(authHarness.entries.at(-1)?.data).toEqual({
-    text: "scope: ERROR — compaction with old/old-main failed: credential expired. Check the target model and credentials, then retry.",
-    error: true,
-  });
-
-  authHarness.appendEntryFailure = new Error("entry sink unavailable");
-  await expect(
-    authHarness.summaryHandlers.session_before_compact[0](
-      { preparation: {}, signal },
-      authHarness.ctx,
-    ),
-  ).resolves.toEqual({ cancel: true });
-  expect(authHarness.registry.providerStreamCalls).toEqual([]);
-  // The entry sink failure is swallowed: no second compaction notice is
-  // recorded on top of the session and first-attempt entries.
-  expect(authHarness.entries).toHaveLength(2);
-
-  treeFailure = new Error("non-retryable invalid request");
-  const generationHarness = await createHarness(presets, {
-    apiKeys: { old: "old-key" },
-    models: [concrete],
-  });
-  await expect(
-    generationHarness.summaryHandlers.session_before_tree[0](
-      {
-        preparation: { userWantsSummary: true, entriesToSummarize: [{}] },
-        signal,
-      },
-      generationHarness.ctx,
-    ),
-  ).resolves.toEqual({ cancel: true });
-  expect(generationHarness.entries.at(-1)?.data).toEqual({
-    text: "scope: ERROR — branch summary with old/old-main failed: non-retryable invalid request. Check the target model and credentials, then retry.",
-    error: true,
-  });
-});
-
-test("forwards configured retry policy and cancels retry exhaustion, disabled retry and abort outcomes", async () => {
-  process.env.PI_SCOPE_SUMMARY_COMPACTION = "1";
-  const concrete = target("old", "old-main", "Cloud main model");
-  const harness = await createHarness(presets, {
-    models: [concrete],
-  });
-  const signal = new AbortController().signal;
-  compactFailure = new Error("retry attempts exhausted");
-  await expect(
-    harness.summaryHandlers.session_before_compact[0](
-      { preparation: {}, signal },
-      harness.ctx,
-    ),
-  ).resolves.toEqual({ cancel: true });
-  expect(compactCalls[0][9]).toEqual({
-    enabled: true,
-    maxRetries: 3,
-    baseDelayMs: 2000,
-  });
-
-  compactCalls = [];
-  compactFailure = new Error("retry disabled failure");
-  retrySettings = { enabled: false, maxRetries: 0, baseDelayMs: 5 };
-  await expect(
-    harness.summaryHandlers.session_before_compact[0](
-      { preparation: {}, signal },
-      harness.ctx,
-    ),
-  ).resolves.toEqual({ cancel: true });
-  expect(compactCalls[0][9]).toEqual({
-    enabled: false,
-    maxRetries: 0,
-    baseDelayMs: 5,
-  });
-
-  compactFailure = undefined;
-  const controller = new AbortController();
-  controller.abort();
-  await expect(
-    harness.summaryHandlers.session_before_compact[0](
-      { preparation: {}, signal: controller.signal },
-      harness.ctx,
-    ),
-  ).resolves.toEqual({ cancel: true });
+  expect(harness.registeredEvents).not.toContain("session_before_compact");
+  expect(harness.registeredEvents).not.toContain("session_before_tree");
+  expect(Object.keys(scopedNames(harness))).toEqual(["main"]);
+  expect(harness.statuses.at(-1)).toEqual({ key: "scope", value: "scope:codex" });
 });
 
 // --- OpenCode session identity ---------------------------------------------
@@ -2834,23 +2232,13 @@ function goTarget(id: string): Model {
 const goPresets: ScopeConfig = {
   go: {
     main: { model: "opencode-go/go-main" },
-    remap: {
-      "scoped/summary": { model: "opencode-go/go-summary", thinking: "low" },
-    },
+    remap: {},
   },
 };
 
-async function goHarness(summaryAuth?: RequestAuth) {
+async function goHarness() {
   process.env.PI_SCOPE = "go";
-  return createHarness(
-    goPresets,
-    {
-      models: [goTarget("go-main"), goTarget("go-summary")],
-      requestAuth: summaryAuth
-        ? { "opencode-go/go-summary": summaryAuth }
-        : undefined,
-    },
-  );
+  return createHarness(goPresets, { models: [goTarget("go-main")] });
 }
 
 test("scoped OpenCode completions carry the conversation session id", async () => {
@@ -2866,7 +2254,7 @@ test("scoped OpenCode completions carry the conversation session id", async () =
   expect(call?.options).toEqual({
     reasoning: "medium",
     sessionId: "session-abc",
-    apiKey: "opencode-go-summary-key",
+    apiKey: "opencode-go-request-key",
   });
   expect(options).toEqual({ reasoning: "medium" });
 });
@@ -2884,7 +2272,7 @@ test("the target receives semantic session identity without inheriting scoped he
   expect(lastTargetCall(harness)?.options).not.toBe(options);
   expect(lastTargetCall(harness)?.options).toEqual({
     sessionId: "session-abc",
-    apiKey: "old-summary-key",
+    apiKey: "old-request-key",
   });
   expect(options).toEqual({ headers: { "x-scoped-auth": "scoped-header" } });
 });
@@ -2902,7 +2290,7 @@ test("a caller-provided session id remains authoritative", async () => {
     expect(lastTargetCall(harness)?.options).toEqual({
       reasoning: "medium",
       sessionId,
-      apiKey: "opencode-go-summary-key",
+      apiKey: "opencode-go-request-key",
     });
   }
 });
@@ -2917,45 +2305,8 @@ test("no session id is fabricated when the session reports none", async () => {
   expect(lastTargetCall(harness)?.options).not.toBe(options);
   expect(lastTargetCall(harness)?.options).toEqual({
     reasoning: "medium",
-    apiKey: "opencode-go-summary-key",
+    apiKey: "opencode-go-request-key",
   });
-});
-
-test("summary requests leave identity and headers to Pi", async () => {
-  process.env.PI_SCOPE_SUMMARY_COMPACTION = "1";
-  const harness = await goHarness({
-    ok: true,
-    apiKey: "summary-key",
-    headers: { "x-auth": "resolved" },
-  });
-  const signal = new AbortController().signal;
-
-  await harness.summaryHandlers.session_before_compact[0](
-    { preparation: { firstKeptEntryId: "kept" }, signal },
-    harness.ctx,
-  );
-  await harness.summaryHandlers.session_before_tree[0](
-    {
-      preparation: {
-        userWantsSummary: true,
-        entriesToSummarize: [{ type: "message", id: "entry-1" }],
-        customInstructions: undefined,
-        replaceInstructions: false,
-      },
-      signal,
-    },
-    harness.ctx,
-  );
-
-  expect(compactCalls).toHaveLength(1);
-  expect(compactCalls[0]).toHaveLength(10);
-  expect(compactCalls[0][3]).toBeUndefined();
-  expect(treeCalls).toHaveLength(1);
-  expect(treeCalls[0][1].headers).toBeUndefined();
-  expect(harness.registry.providerStreamCalls.map(c => c.options)).toEqual(
-    [0, 1].map(() => expect.objectContaining({ headers: { "x-auth": "resolved" }, sessionId: "summary-route" })),
-  );
-  expect(treeCalls[0][1]).not.toHaveProperty("sessionId");
 });
 
 // ---------------------------------------------------------------------------
@@ -2998,7 +2349,7 @@ test("PI_SCOPE=none launches, persists, and asks for a model selection", async (
       type: "custom",
       customType: "scoped",
       data: {
-        text: "scope none: no model selected yet; pick a model with the model picker and sub-agents and summaries will follow it",
+        text: "scope none: no model selected yet; pick a model with the model picker and sub-agents will follow it",
         error: false,
       },
     },
@@ -3030,7 +2381,7 @@ test("a configured preset named none is shadowed by the built-in", async () => {
   const config: ScopeConfig = {
     none: {
       main: { model: "next/next-main" },
-      remap: { "scoped/summary": { model: "next/next-main", thinking: "low" } },
+      remap: {},
     },
   };
   const oldMain = target("old", "old-main", "Cloud main model");
@@ -3053,21 +2404,19 @@ test("a configured preset named none is shadowed by the built-in", async () => {
   });
 });
 
-test("only top-level concrete selections update the followed model", async () => {
+test("only the host's concrete selections update the followed model", async () => {
   const nextMain = target("next", "next-main", "Local main model");
-  const oldJunior = target("old", "old-junior", "Cloud junior model");
   const main = await createHarness(markerPresets, {
     models: markerModels(),
   });
+  await main.command("none", main.ctx);
+  expect(await resolvedTarget(main, "mid")).toBe("old/old-main");
 
   main.modelSelect(
     { type: "model_select", model: nextMain, previousModel: undefined, source: "set" },
     main.ctx,
   );
-  expect(ownerChoices().followModel).toEqual({
-    provider: "next",
-    id: "next-main",
-  });
+  expect(await resolvedTarget(main, "mid")).toBe("next/next-main");
 
   main.modelSelect(
     {
@@ -3078,29 +2427,13 @@ test("only top-level concrete selections update the followed model", async () =>
     },
     main.ctx,
   );
-  expect(ownerChoices().followModel).toEqual({
-    provider: "next",
-    id: "next-main",
-  });
-
   main.modelSelect({ type: "model_select" }, main.ctx);
-  expect(ownerChoices().followModel).toEqual({
-    provider: "next",
-    id: "next-main",
-  });
+  expect(await resolvedTarget(main, "mid")).toBe("next/next-main");
 
-  const child = await createHarness(markerPresets, {
-    models: markerModels(),
-    parentSession: "/tmp/parent-session.jsonl",
-  });
-  child.modelSelect(
-    { type: "model_select", model: oldJunior, previousModel: undefined, source: "restore" },
-    child.ctx,
-  );
-  expect(ownerChoices().followModel).toEqual({
-    provider: "next",
-    id: "next-main",
-  });
+  // A sub-agent has no model_select handler, so its selections never leak.
+  const child = await startChild(main, markerPresets);
+  expect(child.registeredEvents).toEqual(["session_start"]);
+  expect(await resolvedTarget(child, "mid")).toBe("next/next-main");
 });
 
 test("sub-agent scoped completion delegates to the followed model with its credentials", async () => {
@@ -3114,16 +2447,13 @@ test("sub-agent scoped completion delegates to the followed model with its crede
     main.ctx,
   );
 
-  const child = await createHarness(markerPresets, {
-    models: markerModels(),
-    parentSession: "/tmp/parent-session.jsonl",
-  });
+  const child = await startChild(main, markerPresets);
 
   await expect(scopedStream(child, "mid")).resolves.toBe("next-stream");
   expect(lastTargetCall(child)?.model).toEqual(selected);
   expect(lastTargetCall(child)?.options).toEqual({
     sessionId: "session-abc",
-    apiKey: "next-summary-key",
+    apiKey: "next-request-key",
   });
 });
 
@@ -3170,75 +2500,6 @@ test("an unavailable followed model reports at session start and fails requests"
   );
 });
 
-test("compaction and branch summaries use the followed model in none scope", async () => {
-  process.env.PI_SCOPE = "none";
-  process.env.PI_SCOPE_SUMMARY_COMPACTION = "1";
-  const followed = target("next", "next-main", "Local main model");
-  const harness = await createHarness({}, { models: [followed] });
-  harness.modelSelect(
-    { type: "model_select", model: followed, previousModel: undefined, source: "set" },
-    harness.ctx,
-  );
-  const signal = new AbortController().signal;
-
-  await harness.summaryHandlers.session_before_compact[0](
-    { preparation: { firstKeptEntryId: "kept" }, signal },
-    harness.ctx,
-  );
-  expect(compactCalls).toHaveLength(1);
-  expect(compactCalls[0][1]).toEqual(followed);
-  expect(compactCalls[0][6]).toBe("medium");
-
-  await harness.summaryHandlers.session_before_tree[0](
-    {
-      preparation: { userWantsSummary: true, entriesToSummarize: [{}] },
-      signal,
-    },
-    harness.ctx,
-  );
-  expect(treeCalls).toHaveLength(1);
-  expect(treeCalls[0][1].model).toEqual(followed);
-  expect(treeCalls[0][1].thinkingLevel).toBe("medium");
-});
-
-test("summaries cancel with a clear notice when none scope has no followed model", async () => {
-  process.env.PI_SCOPE = "none";
-  process.env.PI_SCOPE_SUMMARY_COMPACTION = "1";
-  const harness = await createHarness({});
-  const signal = new AbortController().signal;
-
-  await expect(
-    harness.summaryHandlers.session_before_compact[0](
-      { preparation: {}, signal },
-      harness.ctx,
-    ),
-  ).resolves.toEqual({ cancel: true });
-  expect(harness.entries.at(-1)?.data).toMatchObject({
-    error: true,
-    text: expect.stringContaining("the followed model (scope none)"),
-  });
-});
-
-test("compaction follows the selected model when the session model is already concrete", async () => {
-  process.env.PI_SCOPE = "none";
-  process.env.PI_SCOPE_SUMMARY_COMPACTION = "1";
-  const followed = target("next", "next-main", "Local main model");
-  const harness = await createHarness({}, { models: [followed] });
-  harness.modelSelect(
-    { type: "model_select", model: followed, previousModel: undefined, source: "set" },
-    harness.ctx,
-  );
-  harness.ctx.model = followed;
-  const signal = new AbortController().signal;
-
-  await harness.summaryHandlers.session_before_compact[0](
-    { preparation: { firstKeptEntryId: "kept" }, signal },
-    harness.ctx,
-  );
-  expect(compactCalls).toHaveLength(1);
-  expect(compactCalls[0][1]).toEqual(followed);
-});
-
 test("a followed provider without an api key drops the stale scoped credential", async () => {
   const main = await createHarness(markerPresets, {
     models: markerModels(),
@@ -3267,10 +2528,6 @@ test("/scope none unscopes a scoped/main session to the concrete model in use", 
 
   expect(harness.setModelCalls).toEqual([oldMain]);
   expect(harness.ctx.model).toEqual(oldMain);
-  expect(ownerChoices().followModel).toEqual({
-    provider: "old",
-    id: "old-main",
-  });
   expect(harness.registry.getRegisteredProviderConfig("scoped")?.name).toBe(
     "Scoped (none)",
   );
@@ -3291,10 +2548,6 @@ test("/scope none keeps an already-concrete session model and follows it", async
   await harness.command("none", harness.ctx);
 
   expect(harness.setModelCalls).toEqual([]);
-  expect(ownerChoices().followModel).toEqual({
-    provider: "next",
-    id: "next-main",
-  });
   await expect(scopedStream(harness, "main")).resolves.toBe("next-stream");
 });
 
@@ -3343,9 +2596,7 @@ test("a failed switch away from none restores the none provider", async () => {
     ...markerPresets,
     unavailable: {
       main: { model: "missing/missing-main" },
-      remap: {
-        "scoped/summary": { model: "missing/missing-main", thinking: "low" },
-      },
+      remap: {},
     },
   };
   const harness = await createHarness(config, {
@@ -3389,16 +2640,16 @@ const OTHER_DISABLE = "Go scope constraints lifted.";
 const promptPresets: ScopeConfig = {
   codex: {
     main: { model: "old/old-main" },
-    remap: { "scoped/summary": { model: "old/old-main", thinking: "low" } },
+    remap: {},
   },
   local: {
     main: { model: "next/next-main" },
-    remap: { "scoped/summary": { model: "next/next-main", thinking: "low" } },
+    remap: {},
     prompt: { enable: PROMPT_ENABLE, disable: PROMPT_DISABLE },
   },
   go: {
     main: { model: "golang/go-main" },
-    remap: { "scoped/summary": { model: "golang/go-main", thinking: "low" } },
+    remap: {},
   },
 };
 
@@ -3485,9 +2736,7 @@ test("arms nothing for prompt-less presets and for no-op or failed switches", as
     ...promptPresets,
     unavailable: {
       main: { model: "missing/missing-main" },
-      remap: {
-        "scoped/summary": { model: "missing/missing-main", thinking: "low" },
-      },
+      remap: {},
     },
   });
 
@@ -3548,14 +2797,12 @@ test("arms the active preset's enable prompt on session start", async () => {
 
 test("never arms the prompt in a sub-agent session", async () => {
   launchOnLocal();
-  await createPromptHarness();
-  const harness = await createPromptHarness({
-    parentSession: "/tmp/parent-session.jsonl",
-  });
+  const parent = await createPromptHarness();
+  const child = await startChild(parent, promptPresets);
 
-  expect(harness.beforeAgentStart()).toBeUndefined();
-  await harness.command("codex", harness.ctx);
-  expect(harness.beforeAgentStart()).toBeUndefined();
+  expect(child.registeredEvents).toEqual(["session_start"]);
+  expect(parent.beforeAgentStart()).toEqual(promptMessage(PROMPT_ENABLE));
+  expect(parent.beforeAgentStart()).toBeUndefined();
 });
 
 test("compaction preserves the pending disable and optional enable exactly once", async () => {
@@ -3620,14 +2867,13 @@ test("starts a session whose active preset has a malformed prompt", async () => 
 const listPresets: ScopeConfig = {
   codex: {
     main: { model: "old/old-main" },
-    remap: { "scoped/summary": { model: "old/old-main", thinking: "low" } },
+    remap: {},
   },
   local: {
     main: { model: ["desk/qwen", "desk/inkling"], thinking: "medium" },
     remap: {
       "scoped/mid": { model: ["desk/qwen", "desk/inkling"], thinking: "low" },
       "scoped/junior": { model: "old/old-main", thinking: "off" },
-      "scoped/summary": { model: ["desk/qwen", "desk/inkling"], thinking: "off" },
     },
   },
 };
@@ -3713,7 +2959,7 @@ test("no listed model served falls back to another model of the provider with on
   expect(await resolvedTarget(harness, "junior")).toBe("old/old-main");
   expect(notices(harness)).toEqual([
     {
-      text: 'scope: preset "local" has none of its listed models available; using desk/gemma for main, mid, summary',
+      text: 'scope: preset "local" has none of its listed models available; using desk/gemma for main, mid',
       error: false,
     },
   ]);
@@ -3794,39 +3040,63 @@ test("forks and reopened forks remain owners regardless of ancestry", async () =
   }
 });
 
-test("a headless owner retains its pin through nested and late child shutdowns", async () => {
+test("a headless host retains its pin through nested and late child shutdowns", async () => {
   const parent = await createListHarness(["qwen", "gemma"], { mode: "print" });
   await parent.modelCommand("desk/gemma", parent.ctx);
-  const child = await createListHarness(["qwen", "gemma"], { mode: "print" });
-  const nested = await createListHarness(["qwen", "gemma"], { mode: "print" });
+  const refreshes = parent.registry.refreshCalls.length;
+  const child = await startChild(parent, listPresets);
+  const nested = await startChild(child, listPresets);
   expect(await resolvedTarget(nested, "mid")).toBe("desk/gemma");
-  expect(nested.registry.refreshCalls).toEqual([]);
+  expect(parent.registry.refreshCalls).toHaveLength(refreshes);
   parent.shutdown();
 
   const replacement = await createListHarness(["qwen", "gemma"], { mode: "print" });
   child.shutdown();
   nested.shutdown();
   expect(await resolvedTarget(replacement, "mid")).toBe("desk/qwen");
-  const newChild = await createListHarness(["qwen", "gemma"], { mode: "print" });
-  expect(newChild.registry.refreshCalls).toEqual([]);
+  const newChild = await startChild(replacement, listPresets);
+  expect(newChild.registeredEvents).toEqual(["session_start"]);
+  expect(await resolvedTarget(newChild, "mid")).toBe("desk/qwen");
 });
 
-test("a cached factory keeps the parent's registry, prompt and identity separate from a child", async () => {
+test("a child loaded before the host's shutdown stays a guest after it", async () => {
+  launchOnLocal();
+  const parent = await createPromptHarness();
+  const child = await startChild(parent, promptPresets, { deferSessionStart: true });
+  parent.shutdown();
+
+  const replacement = await createPromptHarness();
+  await child.startSession();
+
+  expect(child.registeredEvents).toEqual(["session_start"]);
+  expect(child.sessionEntries).toEqual([]);
+  expect(replacement.sessionEntries).toEqual([
+    { type: "custom", customType: "scope-provider-state", data: { preset: "local" } },
+  ]);
+  expect(replacement.statuses).toEqual([{ key: "scope", value: "scope:local" }]);
+  expect(replacement.beforeAgentStart()).toEqual(promptMessage(PROMPT_ENABLE));
+});
+
+test("a cached factory child routes through the parent without its prompt or identity", async () => {
   launchOnLocal();
   const parent = await createHarness(promptPresets, {
     models: markerModels(), parentSession: "original.jsonl", mode: "rpc",
   });
   parent.ctx.sessionManager.getSessionId = () => "owner";
-  const child = await createHarness(promptPresets, {
-    models: markerModels(), factory: parent.factory, mode: "print",
+  const child = await startChild(parent, promptPresets, {
+    factory: parent.factory,
     sessionEntries: [{ type: "custom", customType: "scope-provider-state", data: { preset: "codex" } }],
   });
-  expect(child.beforeAgentStart()).toBeUndefined();
+
+  expect(child.registeredEvents).toEqual(["session_start"]);
   expect(parent.beforeAgentStart()).toEqual(promptMessage(PROMPT_ENABLE));
-  expect(await resolvedTarget(child, "main")).toBe("next/next-main");
+  await scopedStream(child, "main", { sessionId: "child" });
+  expect(lastTargetCall(child)).toMatchObject({
+    model: { provider: "next", id: "next-main" },
+    options: { sessionId: "child" },
+  });
   expect(await resolvedTarget(parent, "main")).toBe("next/next-main");
   expect(lastTargetCall(parent)?.options).toMatchObject({ sessionId: "owner" });
-  expect(lastTargetCall(child)?.options).toMatchObject({ sessionId: "session-abc" });
 });
 
 test("children see only committed pins during pin and failed unpin", async () => {
@@ -3841,7 +3111,7 @@ test("children see only committed pins during pin and failed unpin", async () =>
     });
     const updating = h.modelCommand(value, h.ctx);
     await started.promise;
-    const child = await createListHarness(["qwen", "gemma"], { mode: "print" });
+    const child = await startChild(h, listPresets);
     seen.push(await resolvedTarget(child, "main"));
     auth.resolve(value === "auto" ? undefined : "valid");
     await updating;
@@ -3865,15 +3135,19 @@ test("a delayed switch cannot override a later shortcut or a replacement session
     expect(await resolvedTarget(h, "main")).toBe("old/old-main");
     h.selection = "codex";
     const second = h.shortcuts[0].handler(h.ctx);
+    let replacement: Harness | undefined;
     if (outcome === "shutdown") {
       h.shutdown();
-      await createHarness(shortcutPresets, { models: markerModels() });
+      replacement = await createHarness(shortcutPresets, { models: markerModels() });
     }
     auth.resolve(outcome === "failure" ? undefined : "valid");
     await Promise.all([first, second]);
     expect(h.statuses.at(-1)?.value).toBe("scope:codex");
-    expect(ownerChoices().activePreset).toBe("codex");
     expect(await resolvedTarget(h, "main")).toBe("old/old-main");
+    if (replacement) {
+      expect(replacement.statuses).toEqual([{ key: "scope", value: "scope:codex" }]);
+      expect(await resolvedTarget(replacement, "main")).toBe("old/old-main");
+    }
   }
 });
 
@@ -3905,11 +3179,10 @@ test("a saved pin is restored on restart and shared with sub-agent sessions", as
   });
   expect(await resolvedTarget(restored, "main")).toBe("desk/gemma");
 
-  const child = await createListHarness(["qwen", "gemma"], {
-    parentSession: "/sessions/parent.jsonl",
-  });
+  const refreshes = restored.registry.refreshCalls.length;
+  const child = await startChild(restored, listPresets);
   expect(await resolvedTarget(child, "mid")).toBe("desk/gemma");
-  expect(child.registry.refreshCalls).toEqual([]);
+  expect(restored.registry.refreshCalls).toHaveLength(refreshes);
 });
 
 test("/scope-model auto clears the pin and returns to the model list", async () => {
@@ -3993,6 +3266,5 @@ test("/scope-model without a model list only reports it", async () => {
       data: { text: 'scope model: preset "codex" has no model list to pick from', error: false },
     },
   ]);
-  expect(ownerChoices().modelPins).toBeUndefined();
   expect(await resolvedTarget(harness, "main")).toBe("old/old-main");
 });
