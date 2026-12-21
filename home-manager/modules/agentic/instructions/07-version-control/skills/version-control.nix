@@ -12,7 +12,8 @@
 
           ## Mental model
 
-          * `@` is this workspace's working-copy change; `@-` is its parent. Each workspace has its own `@`
+          * Like Git worktrees, jj workspaces have separate working directories and share the repository graph. `@` is this workspace's working-copy change; `@-` is its parent
+          * AP and other agents routinely work in other workspaces. Expect the graph to change between commands
           * Every `jj` command snapshots non-ignored working-copy files automatically. There is no staging area, and an empty `@` is normal
           * A change ID identifies an evolving change and normally survives rewrites; its commit ID changes on every rewrite
           * Save the full change ID for a durable handle. A shortest prefix can become ambiguous as the graph grows, and an empty undescribed `@` can be abandoned when you leave it
@@ -26,12 +27,13 @@
 
           HARD GATE: Before every write (`commit`, `new`, `describe`, `squash`, `split`, `edit`, `abandon`, `restore`, `rebase`, or resolving files), run `jj ls` in a separate tool call. Read all output; never pipe it through `head` or another truncating command.
 
-          The workspace shown for `@` must match any `JJ workspace: <name>` in the current version control context. A mismatch is Unexpected: STOP and ask.
+          Check the current workspace against any `JJ workspace: <name>` in the task context. If unsure, run `agentic-vcs-context` from your working directory. On a mismatch, STOP and ask.
           `jj ls` is AP's alias for `jj log --limit 5` followed by `jj status`. It verifies the nearby graph and working-copy state, not complete history.
 
-          * Expected: clean working copy or only changes made in this session
-          * Shifted: graph moved after another operation, user action, or workspace update; understand it and adjust targets
-          * Unexpected: unknown files, modifications, divergence, or conflicts outside an intentional conflict workflow; STOP and ask
+          * Ignore unrelated graph changes, including other workspace heads appearing, moving or disappearing
+          * If concurrent work affects your targets, inspect what changed and adjust the operation to preserve its intent, not the previous graph shape
+          * If your change diverges, inspect each version by commit ID. When safe and authorized, reconcile your work, preserve concurrent contributions and verify the resulting graph and content
+          * STOP and ask if ownership or intent is unclear, reconciliation risks losing work or requires rewriting someone else's changes, or you find unexplained working-copy edits or relevant conflicts outside an intentional conflict workflow
 
           Use these read-only forms when `jj ls` is not enough:
 
@@ -150,7 +152,7 @@
 
           ## Recovery
 
-          If an operation has an unexpected effect, STOP and report before recovery.
+          If your own operation has an unexpected effect, STOP and report before recovery. For concurrent graph changes, follow `Inspect before writing` above.
 
           * `jj undo` walks one operation backward and can be repeated; `jj redo` walks forward
           * `jj op log` lists operation IDs
