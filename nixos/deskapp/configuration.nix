@@ -118,12 +118,13 @@
     };
   };
 
-  # UPS
-  dotfiles.ups.client = {
-    enable = true;
-    shutdownDelay = 60; # suspend after 1 min on bat
-    shutdownCmd = "${pkgs.systemd}/bin/systemctl suspend";
-  };
+  # UPS (commented out: deskapp is on plain mains; uncomment and set `name`
+  # when a future UPS feeds this host)
+  # dotfiles.ups.client = {
+  #   enable = true;
+  #   shutdownDelay = 60; # suspend after 1 min on bat
+  #   shutdownCmd = "${pkgs.systemd}/bin/systemctl suspend";
+  # };
 
   system.stateVersion = "24.05";
 }

@@ -120,6 +120,7 @@
 
   # UPS
   dotfiles.ups.client = {
+    name = "network";
     enable = true;
     shutdownDelay = 300; # shutdown after 5 mins on bat
   };
