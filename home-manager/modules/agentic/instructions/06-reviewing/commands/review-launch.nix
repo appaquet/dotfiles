@@ -31,13 +31,6 @@
            Give each reviewer AP's focus, if any, and the workspace. Keep their judgment independent: share scope and access instructions, not suspected issues or other reviewers' conclusions
 
         2. Own coverage for all four reviews before merging findings
-           * ${
-             scope.forHarness {
-               pi = "Collect completed reports with `${scope.harness.tools.agentResult}`. Use `${scope.harness.tools.agentSteer}` only while an agent is running; resume a finished agent for follow-up.";
-               codex = "Collect summaries delivered to the main thread on completion. Never read agent output files.";
-               default = "Collect returned or automatically delivered summaries. Never call `TaskOutput` or read agent output files.";
-             }
-           }
            * Check what each reviewer actually examined against AP's focus or the current work. Ask for missing detail. Silence, errors and partial or wrong-scope reviews are not clean results, even if the report says `None`
            * If coverage looks wrong (e.g. only `proj` appeared), verify the workspace, comparison and eligible paths using ${
              scope.skills."version-control".reference
