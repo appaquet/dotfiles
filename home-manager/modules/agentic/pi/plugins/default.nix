@@ -78,6 +78,10 @@ let
       package = "npm:pi-cached-compaction@0.2.0";
     }
 
+    {
+      files.".pi/agent/extensions/project-compaction.ts".source = ./project-compaction.ts;
+    }
+
     # https://github.com/balaenis/pi-x-ide
     {
       package = "npm:pi-x-ide@1.20.2";

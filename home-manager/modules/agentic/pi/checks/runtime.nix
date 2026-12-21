@@ -111,6 +111,106 @@ let
     touch "$out"
   '';
 
+  # Verify requests at the provider boundary: a manual compaction does not
+  # start a turn, and overflow retry includes the new note without a new prompt.
+  projectCompactionSmoke = pkgs.runCommand "pi-project-compaction-smoke" { } ''
+    export HOME="$TMPDIR/home"
+    export PI_CODING_AGENT_DIR="$HOME/.pi/agent"
+    export PI_OFFLINE=1
+    mkdir -p "$PI_CODING_AGENT_DIR/extensions"
+    ln -s ${../plugins/project-compaction.ts} "$PI_CODING_AGENT_DIR/extensions/project-compaction.ts"
+
+    timeout 30 ${pkgs.nodejs}/bin/node --input-type=module <<'JS'
+    import assert from "node:assert/strict";
+    import {
+      createAgentSession, ModelRuntime, SessionManager, SettingsManager,
+    } from "${selectedPi}/lib/node_modules/@earendil-works/pi-coding-agent/dist/index.js";
+    import {
+      createAssistantMessageEventStream,
+    } from "${selectedPi}/lib/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist/index.js";
+
+    const manager = SessionManager.inMemory();
+    const activeSummary = () => manager.getBranch().findLast(entry => entry.type === "compaction");
+    const runtime = await ModelRuntime.create({ refreshOnCreate: false });
+    const work = [];
+    let overflow = false;
+    let summaries = 0;
+    const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    const messageText = ({ content }) => typeof content === "string" ? content : content.map(p => p.text ?? "").join("");
+
+    runtime.registerProvider("project-compaction-fixture", {
+      api: "anthropic-messages", apiKey: "offline-fixture", baseUrl: "http://127.0.0.1:1",
+      models: [{ id: "probe", name: "Probe", reasoning: false, input: ["text"], contextWindow: 32768, maxTokens: 1024, cost }],
+      streamSimple(model, { messages }, options) {
+        const isWork = options.sessionId === manager.getSessionId();
+        const failed = isWork && overflow;
+        if (isWork) {
+          work.push(messages.map(messageText));
+          overflow = false;
+        }
+        // The in-process response can land in the same millisecond as a compaction.
+        const previous = activeSummary();
+        const timestamp = Math.max(Date.now(), previous ? Date.parse(previous.timestamp) + 1 : 0);
+        const output = {
+          role: "assistant", content: [{ type: "text", text: isWork ? "Acknowledged" : "Fixture summary " + ++summaries }],
+          api: model.api, provider: model.provider, model: model.id, timestamp,
+          usage: { input: 128, output: 4, cacheRead: 0, cacheWrite: 0, totalTokens: 132, cost: { ...cost, total: 0 } },
+          ...(failed ? { stopReason: "error", errorMessage: "context_length_exceeded: maximum context length exceeded" } : { stopReason: "stop" }),
+        };
+        const stream = createAssistantMessageEventStream();
+        stream.push(failed ? { type: "error", reason: "error", error: output } : { type: "done", reason: "stop", message: output });
+        return stream;
+      },
+    });
+
+    const settings = SettingsManager.inMemory({ compaction: { enabled: true, keepRecentTokens: 50, reserveTokens: 1024 } });
+    const { session, extensionsResult } = await createAgentSession({
+      modelRuntime: runtime, model: runtime.getModel("project-compaction-fixture", "probe"),
+      sessionManager: manager, settingsManager: settings, noTools: "all",
+    });
+    assert.deepEqual(extensionsResult.errors, []);
+    await session.bindExtensions({});
+
+    const query = label => label + ": " + "Fixture text long enough to compact. ".repeat(12).trimEnd();
+    const isNote = text => text.includes("agentic-proj-docs # recovery-");
+    const checkNote = (request, saved) => {
+      assert.equal(request.filter(isNote).length, 1);
+      const index = request.findIndex(isNote);
+      assert.ok(request[index - 1].includes(saved.summary) && request[index - 1].endsWith("</summary>"));
+      assert.ok(request[index].includes("agentic-proj-docs # recovery-" + Date.parse(saved.timestamp)));
+    };
+
+    try {
+      for (let i = 0; i < 3; i++) await session.prompt(query("Seed " + i));
+      assert.equal(work.length, 3);
+      assert.ok(work.every(request => !request.some(isNote)));
+
+      await session.compact();
+      const first = activeSummary();
+      assert.equal(work.length, 3);
+      await session.prompt(query("After manual compaction"));
+      checkNote(work[3], first);
+
+      overflow = true;
+      const retryPrompt = query("Overflow probe");
+      await session.prompt(retryPrompt);
+      const second = activeSummary();
+      assert.notEqual(second.id, first.id);
+      assert.equal(work.length, 6);
+      checkNote(work[4], first);
+      checkNote(work[5], second);
+      assert.equal(work[4].filter(text => text === retryPrompt).length, 1);
+      const savedPrompts = manager.getEntries().filter(entry =>
+        entry.type === "message" && entry.message.role === "user" && messageText(entry.message) === retryPrompt);
+      assert.equal(savedPrompts.length, 1);
+      assert.ok(!manager.getEntries().some(entry => entry.customType === "project-compaction"));
+    } finally {
+      await session.dispose();
+    }
+    JS
+    touch "$out"
+  '';
+
   # Exercise both Home Manager loading paths and their relative ../lib imports.
   libExtensionsSmoke =
     pkgs.runCommand "pi-lib-extensions-smoke" { nativeBuildInputs = [ pkgs.jq ]; }
@@ -287,6 +387,7 @@ assert nonoPi != null;
     authMergeSmoke
     libExtensionsSmoke
     nonoSmoke
+    projectCompactionSmoke
     runtimeSmoke
     sessionOrderSmoke
     ;

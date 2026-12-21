@@ -104,6 +104,7 @@ in
           piRuntimeChecks.libExtensionsSmoke
           piRuntimeChecks.authMergeSmoke
           piRuntimeChecks.sessionOrderSmoke
+          piRuntimeChecks.projectCompactionSmoke
         ];
       } "touch $out";
 
