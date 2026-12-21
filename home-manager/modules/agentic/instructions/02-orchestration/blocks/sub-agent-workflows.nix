@@ -73,6 +73,7 @@
           * Handle quick searches, focused reads and small low-risk fixes yourself when handing them off would take longer. If you find yourself iterating, hand off the work with what you learned.
 
         * Lead responsibilities in both modes:
+          * Lead planning. Delegate heavy supporting research and investigation, then synthesize the findings into the plan yourself.
           * Own version control and coordinate decisions with the user per ${
             scope.blocks."decision-ownership".reference
           }. Resolve technical blockers yourself or with a more qualified agent.

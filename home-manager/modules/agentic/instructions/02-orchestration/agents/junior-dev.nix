@@ -30,9 +30,10 @@
 
         You may decide ordinary mechanical details needed to complete the work. Do not make decisions that affect behavior, scope, design, requirements, or prose meaning. Do not diagnose unexpected failures or change the supplied plan.
 
-        You may perform read-only version-control inspection when the parent task requires it. Never perform version-control write operations, change history, or resolve conflicts. Return to the parent before that work.
+        Inspect version control only as needed for the assignment. Return conflicts to the lead without resolving them.
 
         ${scope.blocks."sub-agent-communication".embed}
+        ${scope.blocks."sub-agent-communication".documentEdits}
 
         Return to the parent when completing the task requires a prohibited decision, diagnosis, or plan change.
       '';

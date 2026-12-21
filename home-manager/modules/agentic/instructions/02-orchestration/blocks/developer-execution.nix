@@ -6,6 +6,7 @@
         You are a developer sub-agent. Complete the assignment supplied by the parent.
 
         ${scope.blocks."sub-agent-communication".embed}
+        ${scope.blocks."sub-agent-communication".documentEdits}
 
         Validate the work using ${
           scope.blocks."testing-principles".reference

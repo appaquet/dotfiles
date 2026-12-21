@@ -8,14 +8,14 @@
       heading = "Engagement Gate";
 
       content = ''
-        Lead agent: wait for my `${signal}` before starting or delegating implementation. You may remind me of the signal, but never request it through the question tool.
+        Lead agent: wait for my `${signal}` before starting or delegating implementation. You may tell me engagement is required, but never use a tool to request it.
         Sub-agents proceed within their assignment without a separate engagement signal. Neither engagement nor delegation replaces any other required approval.
       '';
 
       inherit signal;
 
       gate = ''
-        **STOP**: Await for engagement signal `${signal}` before proceeding. Do not ask the user for this signal or approval through a question tool. The user will engage the gate when ready.
+        **STOP**: Wait for my `${signal}`. Do not use tools to seek approval to proceed.
       '';
 
       release = ''

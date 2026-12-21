@@ -23,7 +23,7 @@
         * Identify key files and components
         * Consider dependencies and challenges
 
-        * Breakdown in tasks, with ACs, dependencies, defined enough for any engineers to pick up and understand context/decisions/scope. You will NOT be the one implementing the tasks, so you must provide enough context and information for any engineer to pick up and implement them.
+        * Break the plan into tasks with dependencies, acceptance criteria and enough context for another engineer to implement each task without this conversation.
         * Select the agent for each task using ${scope.blocks.sub-agent-selection.reference}
         * Include validation in tasks for autonomous iteration using ${scope.blocks.testing-principles.reference}
       '';

@@ -111,9 +111,7 @@ let
     touch "$out"
   '';
 
-  # Loads the production extension bundle through real symlinks, as Home
-  # Manager installs it, so relative `../lib` imports must resolve from the
-  # symlink target's real path.
+  # Exercise both Home Manager loading paths and their relative ../lib imports.
   libExtensionsSmoke =
     pkgs.runCommand "pi-lib-extensions-smoke" { nativeBuildInputs = [ pkgs.jq ]; }
       ''
@@ -121,15 +119,14 @@ let
         export PI_CODING_AGENT_DIR="$HOME/.pi/agent"
         export PI_OFFLINE=1
         mkdir -p "$PI_CODING_AGENT_DIR/extensions"
-        ln -s ${libExtensions}/extensions/mode-switch.ts "$PI_CODING_AGENT_DIR/extensions/mode-switch.ts"
         ln -s ${libExtensions}/extensions/scope-provider.ts "$PI_CODING_AGENT_DIR/extensions/scope-provider.ts"
-        printf '%s\n' '{}' >"$PI_CODING_AGENT_DIR/settings.json"
+        printf '%s\n' '{"packages":["${libExtensions}/extensions/mode-switch.ts"]}' >"$PI_CODING_AGENT_DIR/settings.json"
 
         printf '%s\n' '{"id":"probe","type":"get_commands"}' \
           | timeout 30 ${selectedPi}/bin/pi --mode rpc --no-session --no-approve \
           >"$HOME/response.jsonl" 2>"$HOME/stderr.log" || { cat "$HOME/stderr.log" >&2; exit 1; }
         jq -s -e '
-          ([.[].data.commands[]?.name] | (index("mode") != null and index("scope") != null))
+          [.[].data.commands[]?.name | select(. == "mode" or . == "scope")] | sort == ["mode", "scope"]
         ' "$HOME/response.jsonl" || { cat "$HOME/response.jsonl" "$HOME/stderr.log" >&2; exit 1; }
         touch "$out"
       '';

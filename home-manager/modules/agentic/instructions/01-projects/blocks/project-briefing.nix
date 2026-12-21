@@ -3,7 +3,7 @@
     { scope }:
     {
       informationalScope = ''
-        This command is informational only: do not ask questions, request approvals, create or update project documents, or initiate work. If the docs root or required project context is missing, stop and report what is missing without asking or creating it; this overrides the project document lifecycle's instruction to ask when the docs root is missing. Keep all other safety constraints.
+        Brief only. Do not solicit input or approval, use question tools, remind AP to engage, create or update project documents or start work. If the docs root or required context is missing, report it and stop without asking or creating anything.
       '';
       content = ''
         For pending decisions, use questions already in context; look up only missing unchecked questions and their context in the project and all phase docs, including phases outside the current/next focus. Do not treat task checkboxes as questions or read unrelated phase content.
@@ -42,7 +42,7 @@
         <next step> → <what it unblocks, when known>
         ```
 
-        Stop after the briefing. Do not use question tools, make conversational requests, remind AP to engage, request approvals or initiate work; AP initiates the next step.
+        Stop after the briefing. AP initiates the next step.
       '';
     };
 }
