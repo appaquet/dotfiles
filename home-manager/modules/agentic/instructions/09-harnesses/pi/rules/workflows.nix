@@ -6,10 +6,11 @@
       role = "rule";
       heading = "Pi workflow capabilities";
       content = ''
-        Use `${scope.harness.tools.agentLaunch}` to launch a configured sub-agent. Retrieve a completed sub-agent result with `${scope.harness.tools.agentResult}`. 
-        Send follow-up guidance to a running sub-agent with `${scope.harness.tools.agentSteer}`. 
-        Do not pass `max_turns` when launching a sub-agent. Only set `max_turns` when AP explicitly requests a turn limit.
-
+        Interactive lead, in both modes:
+        * Use `${scope.harness.tools.agentLaunch}` to launch and resume sub-agents in the background, even when your next step depends on the result. Steer a running agent with `${scope.harness.tools.agentSteer}`.
+        * Continue independent work. When none remains, briefly report what's pending and end your turn so AP and Herdr can reach you. Don't poll, sleep or use `wait: true`.
+        * Pi notifies you automatically. On completion, retrieve the agent's report with `${scope.harness.tools.agentResult}`. Check for newer instructions and continue only the work the results unblock. Pending or failed assignments aren't complete.
+        * Do not pass `max_turns` when launching a sub-agent. Only set `max_turns` when AP explicitly requests a turn limit.
       '';
     };
 }
