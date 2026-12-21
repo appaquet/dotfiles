@@ -90,8 +90,8 @@
           * Use status markers: `⬜` Not started, `🔄` In progress, `✅` Complete.
           * Include a link to each phase document and an always-present two- or three-sentence summary.
           * Update a phase summary when its scope changes significantly.
-          * Never mark a phase `✅`; ask the user when it appears complete.
-          * When resuming and multiple phases are `🔄`, ask the user which phase to focus on.
+          * Never mark a phase `✅`; when it appears complete, ask the user except during an informational briefing or at the end of implementation.
+          * When resuming work and multiple phases are `🔄`, ask the user which phase to focus on; for an informational briefing, report them without asking.
           * Example:
             ```markdown
             ### 🔄 01 Phase: Auth
