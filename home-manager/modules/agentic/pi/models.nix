@@ -105,7 +105,7 @@ in
       codex = {
         main = {
           model = "openai/gpt-6.3-astra";
-          thinking = "low";
+          thinking = "medium";
         };
         remap = {
           "scoped/junior" = {
