@@ -94,11 +94,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1793567506,
-        "narHash": "sha256-HmE3+8KMF2Ma5EynJe5TUdzAzBg4LaJ2iefcyJPK4VU=",
+        "lastModified": 1797874180,
+        "narHash": "sha256-CU//tuldPXAfcYvnGnmOM1H3oS9AXBegG5theRdm/wY=",
         "owner": "appaquet",
         "repo": "dotblip",
-        "rev": "499c4c77d03a892b6be8792299236f693347d1a9",
+        "rev": "62b5d7822caaea0d7a1c70fef949ad3c70b3fe54",
         "type": "github"
       },
       "original": {
