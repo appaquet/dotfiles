@@ -113,24 +113,24 @@ in
             thinking = "high";
           };
           "scoped/mid" = {
-            model = "openai/gpt-6.1-terra";
+            model = "openai/gpt-6.2-sol";
             thinking = "high";
           };
           "scoped/senior" = {
             model = "openai/gpt-6.2-sol";
-            thinking = "high";
-          };
-          "scoped/staff" = {
-            model = "openai/gpt-6.2-sol";
             thinking = "xhigh";
           };
-          "scoped/principal" = {
+          "scoped/staff" = {
             model = "openai/gpt-6.3-astra";
             thinking = "medium";
           };
+          "scoped/principal" = {
+            model = "openai/gpt-6.3-astra";
+            thinking = "high";
+          };
           "scoped/reviewer" = {
             model = "openai/gpt-6.3-astra";
-            thinking = "low";
+            thinking = "medium";
           };
         };
       };
