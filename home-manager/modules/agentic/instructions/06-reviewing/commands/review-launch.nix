@@ -28,18 +28,22 @@
            * ${scope.agents."architecture-reviewer".reference}
            * ${scope.agents."requirements-reviewer".reference}
 
-           Their prompt holds only AP's focus, if any. They load their own context, compute their own changed files and report their findings without editing files; any other instruction biases them.
+           Give each reviewer AP's focus, if any, and the workspace. Keep their judgment independent: share scope and access instructions, not suspected issues or other reviewers' conclusions
 
-           If an agent finishes without results, treat it as "no issues found". Don't relaunch agents: they consume many tokens.
-
-        2. ${
-          scope.forHarness {
-            pi = "Collect results with `${scope.harness.tools.agentResult}`. If an agent's summary lacks detail, use `${scope.harness.tools.agentSteer}` to send focused follow-up guidance.";
-            codex = "Collect results from agent summaries delivered to the main thread when agents complete. NEVER read agent output files. If an agent's summary lacks detail, send it a follow-up message to ask specific questions.";
-            default = "Collect results from agent summaries (returned directly for foreground agents, or delivered automatically for background agents). NEVER call `TaskOutput` or read agent output files. If an agent's summary lacks detail, send it a follow-up message to ask specific questions.";
-          }
-        }
-           * Don't act on the findings
+        2. Own coverage for all four reviews before merging findings
+           * ${
+             scope.forHarness {
+               pi = "Collect completed reports with `${scope.harness.tools.agentResult}`. Use `${scope.harness.tools.agentSteer}` only while an agent is running; resume a finished agent for follow-up.";
+               codex = "Collect summaries delivered to the main thread on completion. Never read agent output files.";
+               default = "Collect returned or automatically delivered summaries. Never call `TaskOutput` or read agent output files.";
+             }
+           }
+           * Check what each reviewer actually examined against AP's focus or the current work. Ask for missing detail. Silence, errors and partial or wrong-scope reviews are not clean results, even if the report says `None`
+           * If coverage looks wrong (e.g. only `proj` appeared), verify the workspace, comparison and eligible paths using ${
+             scope.skills."version-control".reference
+           }. Accept an empty scope only after confirming it
+           * Diagnose gaps yourself. Give the affected reviewer a corrected comparison, paths or another safe way past the failure. Follow up or relaunch that role and check coverage again while a viable correction remains. Keep findings from partial reports; don't repeat completed reviews or fix findings
+           * If blocked or a stop rule applies, report the affected role, attempts, missing coverage and available findings to AP. Stop before comments or planning
 
         3. Merge the findings of all reviewers
            * Findings on the same issue at the same location become one finding naming every reporting reviewer, with the highest severity and confidence and the clearest fix

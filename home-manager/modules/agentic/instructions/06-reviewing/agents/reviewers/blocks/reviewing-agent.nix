@@ -61,7 +61,8 @@
            * Location: `path:line`, the line number in the current file, checked with a line-numbered read rather than computed from diff hunk offsets. Point at the line a comment about the issue belongs above, and anchor an issue spanning files at its main location. When no code line applies (missing requirement, doc or status mismatch), write `unanchored (<doc or requirement reference>)`
            * Severity: high (bug, security, broken requirement), medium (important), low (minor or stylistic). Confidence: high, medium or low
            * Each finding takes at most 3 short sentences: no restated guidelines, no code quotes beyond identifiers
-           * With no findings, write `None` under Findings and name what you examined in the assessment
+           * Name what you examined in the assessment. If nothing qualified, identify the comparison and what you excluded
+           * If blocked or only partly done, explain why and what remains unreviewed. Keep any findings; otherwise write `Incomplete` under Findings. Reserve `None` for a completed review with no findings
       '';
     };
 }
