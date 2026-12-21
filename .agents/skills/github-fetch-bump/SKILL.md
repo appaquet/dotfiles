@@ -52,7 +52,10 @@ summary`, status ∈ `up-to-date` / `bumpable` / `needs-review`.
 is arch-independent, so a scoped build works: build just the fetch with a dummy hash and read the
 real value from the `got:    sha256-…` line in the error (note the multiple spaces after `got:`):
 `nix build --impure --expr "(import <nixpkgs> {}).fetchFromGitHub { owner = \"<o>\"; repo = \"<r>\";
-rev = \"<new-rev>\"; hash = \"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"; }"`
+rev = \"<new-rev>\"; hash = \"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"; }"`.
+If the pin has a `postFetch`, copy it verbatim into this dummy expression: `fetchzip`/`fetchFromGitHub`
+run `postFetch` before hashing the output tree, so a bare fetch resolves the wrong hash and the build
+then fails with a mismatch.
 
 2. Edit the nix file: set `rev`; set `version` (first 12 chars for a SHA pin, keep the tag string
 for a tag pin); set `hash`/`sha256`; update any stale commit-tree comment to the new rev. Then `./x
