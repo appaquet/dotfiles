@@ -30,9 +30,9 @@
 
         If work fails after 5 attempts, STOP and ask user for instructions
 
-        Run slow commands and long-lived background jobs in a named Herdr Core (`hc`) terminal instead of using a harness background tool or detaching a shell process. Load ${
+        Run long-running processes, ones that keep going until stopped, in a named Herdr Core (`hc`) terminal: servers, dev servers, watchers, log tails, interactive programs. Load ${
           scope.skills."herdr-core".reference
-        } for launch and lifetime rules. Use the normal shell tool for quick foreground commands.
+        } to start one. Run commands that end on their own (tests, builds, evals, linters, installs, deploys, CI watches) with your own shell tool, using your harness's background tool when they are slow so their completion notifies you.
 
         ${scope.blocks."communication-style".embed}
 

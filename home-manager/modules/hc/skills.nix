@@ -12,7 +12,7 @@
         parts = builtins.match "---\nname: [^\n]*\ndescription: ([^\n]*)\n---\n((.|\n)*)" upstream;
       in
       {
-        description = "Use herdr-core (its CLI is hc) to talk to or coordinate other agents running in Herdr terminals or on another machine, run background tasks or servers, run long-running commands, read or control terminals, or work on another machine; also to show or arrange things in the Herdr window or build Herdr mods and layouts. For sub-agent work, use your harness's own sub-agent tooling when available. For background jobs and terminals, prefer hc over shell '&', nohup or tmux. Also use it to find or set the ticket (Linear, Jira or GitHub issue link) of the Herdr space you work in.";
+        description = "Use herdr-core (its CLI is hc) to talk to or coordinate other agents running in Herdr terminals or on another machine, run servers, watchers and other processes that keep going until stopped, read or control terminals, or work on another machine; also to show or arrange things in the Herdr window or build Herdr mods and layouts. For sub-agent work, use your harness's own sub-agent tooling when available. For those processes, prefer hc over shell '&', nohup or tmux. Also use it to find or set the ticket (Linear, Jira or GitHub issue link) of the Herdr space you work in.";
         content =
           builtins.elemAt parts 1
           + "\nFor mods, layouts and themes in AP's setup, use the installed `herdr-app` skill (it carries AP's setup notes) rather than `herdr-app --skill`.\n"
@@ -20,9 +20,11 @@
 
             ## Background jobs
 
-            * Start slow commands and long-lived jobs with `hc run --bg --name <name> --cwd <dir> -- <command> ...`. Run the program in the terminal's foreground so Herdr can show its output and manage it.
-            * Add `--outlive-parent` when the job should continue after the launching terminal exits. `--bg` only returns control to you. Keep session-only jobs tied to their parent.
-            * Give AP the job name and terminal address when handing it off. Use a bounded `hc wait` for completion and `hc read` for output.
+            * Ignore the hc manual's "Slow commands: don't block yourself" section.
+            * Start a background process with `hc run --bg --name <name> --cwd <dir> -- <command> ...`. Run the program in the terminal's foreground so Herdr can show its output and manage it.
+            * Add `--outlive-parent` when it should continue after the launching terminal exits. `--bg` only returns control to you. Keep session-only processes tied to their parent.
+            * Wait for a server to be ready with a bounded `hc wait <t> --output <text>` and use `hc read` for its output. Give AP the name and terminal address when handing it off.
+            * Sub-agents share the lead's `$HC_TERMINAL_ID`, so hc notes about a process a sub-agent starts reach the lead, never the sub-agent. As a sub-agent, pass `--no-notify`, wait with a bounded `hc wait`, and report the terminal name to the lead.
             * If `hc` is unavailable or declined, explain the impact on the requested lifetime and visibility before proposing an alternative. Follow stricter task rules, such as ${
               scope.skills."show-me".reference
             } for `show-me-serve`.
