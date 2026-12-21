@@ -9,7 +9,7 @@
       effort = "high";
 
       content = ''
-        Goal: launch 4 specialized review agents in parallel on the current work, merge their findings, insert them as REVIEW comments, then plan how to address them
+        Goal: review the current work with four specialized agents, merge their findings, insert them as REVIEW comments, then plan how to address them.
 
         ## State
 
@@ -22,7 +22,7 @@
 
         ## Instructions
 
-        1. Launch these agents in BACKGROUND PARALLEL:
+        1. Launch all four reviewers in the background following ${scope.blocks.sub-agents-workflows.reference}. Run them one at a time if parallelism is restricted:
            * ${scope.agents."code-style-reviewer".reference}
            * ${scope.agents."code-correctness-reviewer".reference}
            * ${scope.agents."architecture-reviewer".reference}
@@ -44,6 +44,9 @@
            * Never drop a finding: judging validity belongs to AP and to the planning step
 
         4. In comment mode, insert the anchored findings (those located at a `path:line`)
+           * If the ${
+             scope.agents."junior-dev".reference
+           } is unavailable, report the findings and blocker. Stop before creating the review change.
            * Create a change on top of the current work, described `private: chore(review): <topic> review comments`, following ${
              scope.skills."version-control".reference
            }. Keep unrelated edits out of it; its lifecycle is described in ${

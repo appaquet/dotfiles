@@ -68,14 +68,14 @@
           '';
           default = "";
         }}
-          * Specify the selected agent when relevant. Select it using ${scope.blocks.sub-agent-selection.reference}. They are to be used if implementation is done in orchestration mode, even if planned in builder mode.
+          * Name a dev agent for every task using ${scope.blocks.sub-agent-selection.reference}, even in builder mode. The mode may change before implementation.
           * Example:
             ```markdown
-            - [~] Implement X (R1, R2.1) (2026-12-16 15:10 →)
+            - [~] Implement X (R1, R2.1) (mid-dev) (2026-12-16 15:10 →)
               - AC: specific verifiable condition
-            - [x] Implement Y (R1) (2026-12-16 15:10 → 16:45)
-            - [x] Implement Z (R2) (2026-12-16 15:10 → 2026-12-17 09:20)
-            - [x] Implement W (R3) (→ 2026-12-16 16:45)
+            - [x] Implement Y (R1) (junior-dev) (2026-12-16 15:10 → 16:45)
+            - [x] Implement Z (R2) (senior-dev) (2026-12-16 15:10 → 2026-12-17 09:20)
+            - [x] Implement W (R3) (mid-dev) (→ 2026-12-16 16:45)
             ```
 
           ### Files

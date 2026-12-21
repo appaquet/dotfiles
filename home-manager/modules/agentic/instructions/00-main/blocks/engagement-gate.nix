@@ -8,9 +8,8 @@
       heading = "Engagement Gate";
 
       content = ''
-        I use an engagement gate to ensure that we only proceed when I decide to engage.
-        You should never proceed with an implementation without a clear handoff signal (`${signal}`) from me. 
-        You should never request it via the question tool. You can remind me but not ask for it.
+        Lead agent: wait for my `${signal}` before starting or delegating implementation. You may remind me of the signal, but never request it through the question tool.
+        Sub-agents proceed within their assignment without a separate engagement signal. Neither engagement nor delegation replaces any other required approval.
       '';
 
       inherit signal;

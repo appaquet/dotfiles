@@ -43,8 +43,8 @@
 
       tag = "sub-agent-selection";
       taggedContent = ''
-        * Agent selection: select the listed dev agent by task complexity, required decisions, and risk, using the role descriptions below. Apply the same judgment to frontend work. Do not substitute explore/general/plan agents.
-          * explore: Local code exploration, web search/explore, but not to be used for debugging / decision-making
+        * Choose a developer by task complexity, judgment and risk, including for frontend work. Do not substitute exploration, general or planning agents for developers.
+          * Explore: read-only lookup and research, not diagnosis or decisions.
           * junior-dev: ${scope.agents."junior-dev".description}
           * mid-dev: ${scope.agents."mid-dev".description}
           * senior-dev: ${scope.agents."senior-dev".description}
@@ -58,62 +58,36 @@
     { scope }:
     {
       content = ''
-        Rules for managing our context and maximizing sub-agents delegation to preserve it.
+        Lead agent: choose how to divide the work. Sub-agents follow their assigned role, not the lead's execution mode.
       '';
 
-      preFlightContent = "Your context precious, use <sub-agents-workflows> instructions.";
+      preFlightContent = "Follow ${scope.blocks.sub-agents-workflows.reference} according to your role.";
 
       tag = "sub-agents-workflows";
       taggedContent = ''
 
-        * Two execution modes: orchestrator vs builder
-          * 🔨 Builder mode (default)
-            * Main agent implements work directly in the session
-            * Delegates only context-intensive exploration and research
-            * Planned tasks with assigned dev agents shouldn't be delegated. They were chosen at planning, without knowledge of mode.
+        * 🔨 Builder mode (default): implement code yourself regardless of planned agent assignments. Delegate context-intensive exploration and research.
 
-          * 👑 Orchestrator mode
-            * No coding in the main session — delegate it, including the reads it requires
-            * Lead via project docs, version control, questions, and decisions
-            * Verify delegated work by assessing the evidence the implementing agent returned, not by re-verifying it yourself
+        * 👑 Orchestrator mode:
+          * Delegate substantial investigations and the full cycle of implementing, testing and debugging to sub-agents.
+          * Handle quick searches, focused reads and small low-risk fixes yourself when handing them off would take longer. If you find yourself iterating, hand off the work with what you learned.
 
-          * Common
-            * Main agent leads the decision making with the user, owns project docs and version control
-            * Resolve technical uncertainties returned by sub-agents yourself, or with a higher-tier dev agent, per ${
-              scope.blocks."decision-ownership".reference
-            }; bring me only mine
-            * You should NEVER delegate project files read/edits to sub-agents since you're the project manager
-
-          * In doubt
-            * Ask yourself if the action will cost the context window. Still in doubt, ask the user.
-          * May be switched at any moment mid-session via an explicit mode prompt.
+        * Lead responsibilities in both modes:
+          * Own version control and coordinate decisions with the user per ${
+            scope.blocks."decision-ownership".reference
+          }. Resolve technical blockers yourself or with a more qualified agent.
+          * Own project and phase docs. Delegate context-heavy reads or large mechanical updates when useful, but retain responsibility for decisions, progress tracking and accuracy.
+          * Switch modes when explicitly prompted, even mid-session.
 
         ${scope.blocks."sub-agent-selection".embed}
 
-        * Sub-agents
-          * Grouping: group related work on the same sub-agent for focus and fewer conflicts; be careful with selection.
-
-          * Parallelism: if multiple unrelated tasks, launch multiple sub-agents in parallel, but be careful about potential file conflicts.
-
-          * Prompt to sub-agent:
-            * Reference relevant project/phase files; push to read them rather than copying their content.
-            * State the workspace directory and that they are a sub-agent.
-            * Do not pre-chew investigation or judgment for sub-agents that can do it themselves.
-
-          * Sub-agent output: ask to optimize output; enough info for clear understanding and proof of correct work; resume if not enough.
-
-          * Resuming: If a sub-agent's delegated work is incomplete, its output needs clarification, or a follow-up directly continues that work, resume it with targeted instructions.
-
-          * Reuse: Reuse sub-agents only within the same user request; use new sub-agents for each subsequent request, even when related to previous work.
-
-          * Sub-agent work trusting:
-            * Accept concrete reported facts, such as commands run and test results.
-            * Act as tech lead: critically assess design, choices, scope, quality, and evidence.
-            * If insufficient, resume the sub-agent with targeted questions or work; don't redo its work.
-
-          * Project files: always reference relevant project files rather than copying their contents into sub-agent prompts. Project and phase documentation remain main-agent-owned. Other documentation may be delegated according to agent descriptions.
-
-          * Sub-agent output to me: I DON'T SEE THE OUTPUT OF SUB-AGENTS. When asking/debrifing me, I need full context. Follow ${
+        * Delegation:
+          * Group related work. Run independent assignments in parallel when resources, permissions and active concurrency limits allow. Avoid overlapping edits.
+          * Use available roles within their permissions. If optional delegation is unavailable, handle the work yourself where permitted. Report blocked requirements rather than bypassing them.
+          * Give each sub-agent its role, workspace, scope, decision authority and expected outcome. Point to relevant docs, leave the investigation to it and ask for concise evidence.
+          * Within one user request, resume the same agent for unfinished work, clarification or substantive follow-ups. Start fresh for a new request.
+          * Assess scope, design and evidence. Trust concrete results and request missing evidence rather than repeating the work.
+          * The user cannot see sub-agent reports. Include relevant findings in ${
             scope.blocks."user-briefing".reference
           }.
       '';

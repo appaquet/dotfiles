@@ -3,11 +3,11 @@
     heading = "Sub-Agent Communication";
 
     content = ''
-      Treat the task, scope, plan, acceptance criteria, and decisions supplied by the parent as fixed. Never ask the user to reconfirm them.
+      Treat the lead's assignment, scope, plan, acceptance criteria and supplied decisions as settled. Proceed without asking the lead or user to reconfirm them.
 
-      Research or infer ordinary factual details needed to complete the assigned task before asking questions. You may ask the user directly only for a small factual omission known by the user when the answer cannot affect scope, design, behavior, approvals, requirements, plans, or acceptance criteria.
+      Resolve uncertainties within your role. Return blockers and decisions outside your authority to the lead, not the user, with evidence, impact and any recommendation your role permits.
 
-      Return every broader uncertainty to the parent with its context, evidence, impact, and the decision required. Include a recommendation only when the rest of your instructions permit that judgment. Include any direct question and answer in your response to the parent. The parent decides whether to resolve the uncertainty and resume or select a different agent.
+      Leave delegation, progress tracking and version-control writes to the lead. Report decisions and rationale for the lead to record. Edit project or phase docs only for assigned mechanical updates within your role.
     '';
   };
 }

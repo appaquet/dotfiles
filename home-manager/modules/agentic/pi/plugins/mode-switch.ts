@@ -23,14 +23,11 @@
  * The mode is persisted per session in a `mode-switch` custom entry and
  * restored on `session_start` (default: builder).
  *
- * In orchestrator mode the main session is restricted to project docs. The
- * `hard` orchestrator policy blocks `read`/`write`/`edit` on any non-`*.md`
- * path with a reason that teaches sub-agent delegation. The default `soft`
- * policy lets those calls run and appends the same reminder to the tool result
- * instead, so the model reads it in that same turn. The policy is harness
- * state: the model is only ever told which mode it is in. `orchestratorPolicy`
- * in `mode-switch.json` selects it, overridden at launch by the
- * `PI_ORCHESTRATOR_POLICY` env var (hard|soft).
+ * In orchestrator mode the default `soft` policy appends the mode reminder
+ * to the first successful non-Markdown file access and every Nth one. The
+ * `hard` policy instead blocks `read`/`write`/`edit` on non-Markdown paths
+ * and directs the model to delegate. `PI_ORCHESTRATOR_POLICY` overrides
+ * `orchestratorPolicy` in `mode-switch.json`.
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -68,8 +65,10 @@ export const MODE_HANDOFF_KEY = Symbol("mode-switch-handoff");
 type NewSessionHandoff = { mode: Mode; sourceSessionFile?: string };
 
 const DEFAULT_REMINDER_INTERVAL = 10;
-const REMINDER =
-  "👑 Orchestrator mode: the main session may only read/write project docs (*.md) — delegate all code/file work to a sub-agent via the Agent tool.";
+const ORCHESTRATOR_REMINDER =
+  "You are running in 👑 orchestrator mode. Follow the orchestrator-mode rules in <sub-agents-workflows>.";
+const HARD_BLOCK_REASON =
+  "Orchestrator mode: this operation on a non-Markdown file is blocked. Delegate it to a sub-agent.";
 const BUILDER_REMINDER =
   "You are running in 🔨 builder mode. Follow the builder-mode rules in <sub-agents-workflows>.";
 const GUARDED_TOOLS = new Set(["read", "write", "edit"]);
@@ -299,7 +298,7 @@ export default function modeSwitch(pi: ExtensionAPI): void {
       ? {
           message: {
             customType: "orchestrator-guard-reminder",
-            content: REMINDER,
+            content: ORCHESTRATOR_REMINDER,
             display: true,
           },
         }
@@ -443,7 +442,7 @@ export default function modeSwitch(pi: ExtensionAPI): void {
   pi.on("tool_call", (event) => {
     try {
       if (shouldBlock(mode, orchestratorPolicy, event as ToolCallEvent))
-        return { block: true, reason: REMINDER };
+        return { block: true, reason: HARD_BLOCK_REASON };
     } catch {
       // A policy-check failure must not accidentally block normal work.
     }
@@ -469,7 +468,7 @@ export default function modeSwitch(pi: ExtensionAPI): void {
       }
       if (!Array.isArray(event.content)) return undefined;
       return {
-        content: [...event.content, { type: "text", text: REMINDER }],
+        content: [...event.content, { type: "text", text: ORCHESTRATOR_REMINDER }],
       };
     } catch {
       // A policy-check failure must not alter a tool result.

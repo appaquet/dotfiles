@@ -26,10 +26,7 @@
            * For each task in the plan, set it up for tracking and segment for greater clarity
            * Add validation checks using ${scope.blocks.testing-principles.reference}, grouping related checks. Verification is not a reviewer pass.
            * If user validation needed, task description should be clear about waiting for user input
-           * If in orchestrator mode, decide whether each task can be delegated, make the task
-             description clear and select the dev agent using ${
-               scope.blocks."sub-agent-selection".reference
-             }.
+           * Decide what to delegate using the current mode in ${scope.blocks.sub-agents-workflows.reference}. For delegated tasks, use the agent named in the plan.
 
         4. Create version control commits for this implementation
            * Check active changes

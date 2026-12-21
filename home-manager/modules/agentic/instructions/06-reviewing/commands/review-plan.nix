@@ -42,7 +42,7 @@
            * **Effort**: Quick Win, Moderate, Extensive
            * **Dependencies**: Note order requirements
            * **Validity**: If you believe a comment is invalid or debatable, explain why and let user decide
-           * **Agent**: If we're in orchestrator mode, which agent could be best to address the issue
+           * **Agent**: Select a developer for every planned fix using ${scope.blocks.sub-agent-selection.reference}, regardless of the current mode.
 
         5. Present plan
            * Show prioritized list with research findings, formatted as table

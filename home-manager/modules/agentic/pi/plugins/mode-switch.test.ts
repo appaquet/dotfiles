@@ -260,7 +260,7 @@ const REMINDER_MESSAGE = {
   message: {
     customType: "orchestrator-guard-reminder",
     content:
-      "👑 Orchestrator mode: the main session may only read/write project docs (*.md) — delegate all code/file work to a sub-agent via the Agent tool.",
+      "You are running in 👑 orchestrator mode. Follow the orchestrator-mode rules in <sub-agents-workflows>.",
     display: true,
   },
 };
@@ -1639,7 +1639,7 @@ test("factory: hard policy still blocks nested file calls", async () => {
         toolCallId: "child",
         parentToolCallId: "parent",
       }),
-    ).toEqual({ block: true, reason: REMINDER_TEXT });
+    ).toEqual({ block: true, reason: expect.stringContaining("non-Markdown") });
     expect(
       h.toolCall({
         toolName,
