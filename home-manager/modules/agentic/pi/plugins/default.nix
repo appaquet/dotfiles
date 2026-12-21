@@ -178,10 +178,12 @@ let
     }
 
     {
+      # Load after Hashline so its result formatting cannot overwrite the edit advisory.
+      package = "${libExtensions}/extensions/mode-switch.ts";
       files = {
-        ".pi/agent/extensions/mode-switch.ts".source = "${libExtensions}/extensions/mode-switch.ts";
         ".pi/agent/mode-switch.json".text = builtins.toJSON {
-          reminderInterval = 10; # reminder cadence (turns, and non-md touches) in orchestrator mode
+          reminderInterval = 10; # agent starts between orchestrator mode reminders
+          editReminderInterval = 3; # completed non-Markdown edits between soft handoff advisories
           orchestratorPolicy = "soft"; # orchestrator file policy: hard blocks, soft nudges
           modeCommands = {
             implement = "builder";
@@ -208,8 +210,8 @@ let
     }
   ];
 
-  # Package sources feed settings.packages; local extension entries have no package.
-  npmPlugins = lib.filter (p: p ? "package") plugins;
+  # Package sources feed settings.packages in declaration order.
+  packagedPlugins = lib.filter (p: p ? "package") plugins;
 
   # Merge one optional attribute out of every plugin entry, dropping entries
   # that don't define it. Each key is owned by at most one plugin.
@@ -218,7 +220,7 @@ let
 in
 {
   dotfiles.pi.settings = (merge "settings") // {
-    packages = lib.map (p: p.package) npmPlugins;
+    packages = lib.map (p: p.package) packagedPlugins;
   };
 
   dotfiles.pi.environment = merge "environment";

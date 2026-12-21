@@ -13,19 +13,20 @@
  * value is reported once per session and ignored.
  *
  * The model is reminded of the active mode by an injected reminder message on
- * the next agent turn after every session start (startup, reload, resume,
+ * the next agent start after every session start (startup, reload, resume,
  * fork, new), every successful compaction (manual, threshold, overflow), and
  * every actual mode switch. The full builder/orchestrator rules live in the
  * persistent context; the reminder only selects which rule set applies.
- * Orchestrator mode additionally repeats its reminder every N turns (N from
- * `mode-switch.json` in the agent dir, default 10).
+ * Orchestrator mode repeats the reminder every `reminderInterval` further
+ * agent starts (default 10) from `mode-switch.json`.
  *
  * The mode is persisted per session in a `mode-switch` custom entry and
  * restored on `session_start` (default: builder).
  *
- * In orchestrator mode the default `soft` policy appends the mode reminder
- * to the first successful non-Markdown file access and every Nth one. The
- * `hard` policy instead blocks `read`/`write`/`edit` on non-Markdown paths
+ * In orchestrator mode the default `soft` policy appends a handoff advisory
+ * every `editReminderInterval` successful non-Markdown edits (default 3).
+ * For nested edits the advisory goes on the visible parent result only.
+ * The `hard` policy instead blocks `read`/`write`/`edit` on non-Markdown paths
  * and directs the model to delegate. `PI_ORCHESTRATOR_POLICY` overrides
  * `orchestratorPolicy` in `mode-switch.json`.
  */
@@ -64,17 +65,33 @@ export const MODE_HANDOFF_KEY = Symbol("mode-switch-handoff");
 
 type NewSessionHandoff = { mode: Mode; sourceSessionFile?: string };
 
+const DEFAULT_EDIT_REMINDER_INTERVAL = 3;
 const DEFAULT_REMINDER_INTERVAL = 10;
 const ORCHESTRATOR_REMINDER =
   "You are running in 👑 orchestrator mode. Follow the orchestrator-mode rules in <sub-agents-workflows>.";
+const EDIT_ADVISORY =
+  "👑 Orchestrator mode: if you're iterating on implementation, hand it off to a sub-agent.";
 const HARD_BLOCK_REASON =
   "Orchestrator mode: this operation on a non-Markdown file is blocked. Delegate it to a sub-agent.";
 const BUILDER_REMINDER =
   "You are running in 🔨 builder mode. Follow the builder-mode rules in <sub-agents-workflows>.";
 const GUARDED_TOOLS = new Set(["read", "write", "edit"]);
+const HASHLINE_EDIT_TOOLS = new Set([
+  "replace",
+  "replace_match",
+  "insert",
+  "copy",
+  "move",
+  "undo_last_change",
+]);
 
 type ToolCallEvent = { toolName?: unknown; input?: unknown };
-type ToolResultEvent = ToolCallEvent & { isError?: unknown };
+type ToolResultEvent = ToolCallEvent & {
+  isError?: unknown;
+  content?: unknown;
+  details?: unknown;
+  structuredContent?: unknown;
+};
 
 const MODE_LABELS: Record<Mode, string> = {
   builder: "🔨",
@@ -171,28 +188,18 @@ export function shouldBlock(
   return !normalize(path.trim()).endsWith(".md");
 }
 
-/**
- * Returns whether a completed tool call should carry the soft-policy nudge:
- * only non-markdown `read`/`write`/`edit` results that did not fail.
- */
+/** Returns whether a completed non-Markdown edit advances the soft-policy cadence. */
 export function shouldNudge(
   mode: Mode,
   policy: OrchestratorPolicy,
   event: ToolResultEvent,
 ): boolean {
   if (mode !== "orchestrator" || policy !== "soft") return false;
-  if (event.isError === true) return false;
-  const path = extractFilePath(event);
-  if (path === undefined) return false;
-  return !normalize(path.trim()).endsWith(".md");
-}
+  if (event.isError !== false || !Array.isArray(event.content)) return false;
 
-/**
- * Soft-policy nudge cadence: the first non-markdown touch after entering the
- * mode always nudges, then absolute multiples of `interval` (1, N, 2N, ...).
- */
-export function shouldNudgeOnTouch(touches: number, interval: number): boolean {
-  return touches === 1 || touches % interval === 0;
+  const path = completedEditPath(event);
+  if (typeof path !== "string" || path.trim() === "") return false;
+  return !normalize(path.trim()).endsWith(".md");
 }
 
 /** Reads and parses mode-switch.json, returning undefined on any failure. */
@@ -217,6 +224,14 @@ export function readReminderInterval(agentDir = defaultAgentDir()): number {
   return typeof interval === "number" && Number.isInteger(interval) && interval > 0
     ? interval
     : DEFAULT_REMINDER_INTERVAL;
+}
+
+/** Reads the positive integer edit interval, falling back on malformed config. */
+export function readEditReminderInterval(agentDir = defaultAgentDir()): number {
+  const interval = readModeSwitchConfig(agentDir)?.editReminderInterval;
+  return typeof interval === "number" && Number.isInteger(interval) && interval > 0
+    ? interval
+    : DEFAULT_EDIT_REMINDER_INTERVAL;
 }
 
 /** Reads the command-to-mode map, dropping names or modes that are unusable. */
@@ -275,12 +290,12 @@ function isOrchestratorPolicy(value: unknown): value is OrchestratorPolicy {
 
 export default function modeSwitch(pi: ExtensionAPI): void {
   let mode: Mode = "builder";
-  let turns = 0;
-  // Non-markdown file touches since entering the mode, for the soft cadence.
-  let touches = 0;
-  const pendingReminderCalls = new Set<string>();
-  let remindOnNextTurn = false;
+  let agentStarts = 0;
+  let completedEdits = 0;
+  const pendingEditReminders = new Set<string>();
+  let remindOnNextStart = false;
   const reminderInterval = readReminderInterval();
+  const editReminderInterval = readEditReminderInterval();
   const modeCommands = readModeCommands();
   const policyEnv = process.env.PI_ORCHESTRATOR_POLICY;
   const { policy: orchestratorPolicy, invalid: invalidPolicy } =
@@ -311,6 +326,13 @@ export default function modeSwitch(pi: ExtensionAPI): void {
         };
   }
 
+  function resetReminders(): void {
+    agentStarts = 0;
+    completedEdits = 0;
+    pendingEditReminders.clear();
+    remindOnNextStart = true;
+  }
+
   function setMode(ctx: ExtensionContext, target: Mode): void {
     if (target === mode) {
       ctx.ui.notify(`mode-switch: already on ${mode}`, "info");
@@ -318,10 +340,7 @@ export default function modeSwitch(pi: ExtensionAPI): void {
     }
 
     mode = target;
-    turns = 0;
-    touches = 0;
-    pendingReminderCalls.clear();
-    remindOnNextTurn = true;
+    resetReminders();
     pi.appendEntry("mode-switch", { mode });
     pi.events.emit("mode-switch:changed", { mode });
     publishLabel(ctx);
@@ -377,12 +396,7 @@ export default function modeSwitch(pi: ExtensionAPI): void {
     if (handoff) pi.appendEntry("mode-switch", { mode: resolved });
 
     mode = resolved;
-    // Every start loses in-memory counter state; the reminder re-teaches the
-    // active mode from the (possibly new or summarized) context.
-    turns = 0;
-    touches = 0;
-    pendingReminderCalls.clear();
-    remindOnNextTurn = true;
+    resetReminders();
     publishLabel(ctx);
   }
 
@@ -419,17 +433,10 @@ export default function modeSwitch(pi: ExtensionAPI): void {
     };
   });
 
-  pi.on("session_compact", () => {
-    // Compaction keeps the closure mode and the persisted entry; it only
-    // resets the interval and re-arms the reminder because the summarized
-    // context no longer contains the mode instruction.
-    turns = 0;
-    touches = 0;
-    pendingReminderCalls.clear();
-    remindOnNextTurn = true;
-  });
+  // Compaction invalidates reminder progress without changing the mode.
+  pi.on("session_compact", resetReminders);
 
-  pi.on("agent_end", () => pendingReminderCalls.clear());
+  pi.on("agent_end", () => pendingEditReminders.clear());
 
   pi.on("input", (event: any, ctx: any) => {
     const target = resolveModeFromInput(event?.text ?? "", modeCommands);
@@ -451,24 +458,25 @@ export default function modeSwitch(pi: ExtensionAPI): void {
 
   pi.on("tool_result", (event) => {
     try {
-      let due = pendingReminderCalls.delete(event.toolCallId);
-      if (
-        shouldNudge(mode, orchestratorPolicy, event as ToolResultEvent) &&
-        Array.isArray(event.content)
-      ) {
-        touches += 1;
-        due = shouldNudgeOnTouch(touches, reminderInterval) || due;
+      let due = pendingEditReminders.delete(event.toolCallId);
+      if (shouldNudge(mode, orchestratorPolicy, event)) {
+        completedEdits += 1;
+        due = completedEdits % editReminderInterval === 0 || due;
       }
       if (!due) return undefined;
 
-      // Nested results reach scripts, not necessarily the model-visible output.
+      // Leave nested results intact and coalesce advisories on the visible ancestor.
       if (event.parentToolCallId) {
-        pendingReminderCalls.add(event.parentToolCallId);
+        pendingEditReminders.add(event.parentToolCallId);
         return undefined;
       }
       if (!Array.isArray(event.content)) return undefined;
+
+      const { structuredContent } = event;
       return {
-        content: [...event.content, { type: "text", text: ORCHESTRATOR_REMINDER }],
+        content: [...event.content, { type: "text", text: EDIT_ADVISORY }],
+        // Pi drops structured output on content changes unless explicitly retained.
+        ...(structuredContent !== undefined ? { structuredContent } : {}),
       };
     } catch {
       // A policy-check failure must not alter a tool result.
@@ -477,13 +485,13 @@ export default function modeSwitch(pi: ExtensionAPI): void {
   });
 
   pi.on("before_agent_start", () => {
-    if (remindOnNextTurn) {
-      remindOnNextTurn = false;
+    if (remindOnNextStart) {
+      remindOnNextStart = false;
       return reminderMessage(mode);
     }
     if (mode !== "orchestrator") return undefined;
-    turns += 1;
-    if (turns % reminderInterval === 0) return reminderMessage("orchestrator");
+    agentStarts += 1;
+    if (agentStarts % reminderInterval === 0) return reminderMessage("orchestrator");
     return undefined;
   });
 
@@ -522,4 +530,27 @@ export default function modeSwitch(pi: ExtensionAPI): void {
       await selectMode(ctx, parsed.query);
     },
   });
+}
+
+function completedEditPath(event: ToolResultEvent): unknown {
+  const { toolName } = event;
+  if (toolName === "write" || toolName === "edit") return extractFilePath(event);
+  if (typeof toolName !== "string" || !HASHLINE_EDIT_TOOLS.has(toolName)) return undefined;
+
+  // Queued pieces can look applied before the batch has committed.
+  const details = event.details as { batch?: { last?: unknown } } | undefined;
+  if (details?.batch?.last === false) return undefined;
+
+  const result = event.structuredContent as {
+    ok?: unknown;
+    kind?: unknown;
+    classification?: unknown;
+    path?: unknown;
+  } | undefined;
+  if (result?.ok !== true || result.kind !== "edit" || result.classification !== "applied") {
+    return undefined;
+  }
+
+  // For anchor-only and cross-file edits, Hashline reports the resolved destination here.
+  return result.path;
 }

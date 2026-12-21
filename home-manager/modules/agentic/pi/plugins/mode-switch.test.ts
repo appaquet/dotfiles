@@ -1,5 +1,5 @@
 import { expect, mock, test } from "bun:test";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Mode, OrchestratorPolicy } from "./mode-switch.ts";
@@ -54,6 +54,7 @@ const {
   modeLabel,
   parseModeArg,
   readReminderInterval,
+  readEditReminderInterval,
   readModeCommands,
   restoreMode,
   resolveMode,
@@ -61,7 +62,6 @@ const {
   shouldBlock,
   resolveOrchestratorPolicy,
   shouldNudge,
-  shouldNudgeOnTouch,
   default: modeSwitch,
 } = await import("./mode-switch.ts");
 
@@ -1388,12 +1388,80 @@ test("readReminderInterval: honors mode-switch.json and falls back on malformed 
   expect(readReminderInterval(dir)).toBe(10);
 });
 
+test("reminder intervals: defaults and invalid values are independent", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mode-switch-intervals-"));
+  const path = join(dir, "mode-switch.json");
+  const intervals = () => [readReminderInterval(dir), readEditReminderInterval(dir)];
+
+  expect(intervals()).toEqual([10, 3]);
+  // A directory at the config path produces a read error without relying on permissions.
+  const unreadable = await mkdtemp(join(tmpdir(), "mode-switch-unreadable-"));
+  await mkdir(join(unreadable, "mode-switch.json"));
+  expect([readReminderInterval(unreadable), readEditReminderInterval(unreadable)]).toEqual([10, 3]);
+
+  await writeFile(path, "not json");
+  expect(intervals()).toEqual([10, 3]);
+  await writeFile(path, JSON.stringify({ reminderInterval: 2 }));
+  expect(intervals()).toEqual([2, 3]);
+  const h = createHarness({ agentDir: dir });
+  h.startSession();
+  await h.shortcut("orchestrator");
+  expect(h.agentStart()).toEqual(REMINDER_MESSAGE);
+  expect(h.agentStart()).toBeUndefined();
+  expect(h.agentStart()).toEqual(REMINDER_MESSAGE);
+
+  for (const invalid of [0, -1, 1.5, "2", null, true, [], {}]) {
+    await writeFile(path, JSON.stringify({ reminderInterval: invalid, editReminderInterval: 1 }));
+    expect(intervals()).toEqual([10, 1]);
+    await writeFile(path, JSON.stringify({ reminderInterval: 1, editReminderInterval: invalid }));
+    expect(intervals()).toEqual([1, 3]);
+  }
+  await writeFile(path, JSON.stringify({ reminderInterval: 1, editReminderInterval: 1 }));
+  expect(intervals()).toEqual([1, 1]);
+});
+
 // ---------------------------------------------------------------------------
 // Orchestrator enforcement policy
 // ---------------------------------------------------------------------------
 
-const REMINDER_TEXT = REMINDER_MESSAGE.message.content;
-const POLICY_READ = { toolName: "read", input: { path: "src/app.ts" } };
+const EDIT_ADVISORY = {
+  type: "text",
+  text: "👑 Orchestrator mode: if you're iterating on implementation, hand it off to a sub-agent.",
+};
+
+const NATIVE_WRITE = {
+  toolName: "write",
+  toolCallId: "write",
+  input: { path: "src/app.ts" },
+  content: [{ type: "text", text: "Wrote src/app.ts" }],
+  isError: false,
+};
+
+const WRITE_WITH_ADVISORY = { content: [...NATIVE_WRITE.content, EDIT_ADVISORY] };
+
+function hashlineEdit(toolName: string, path = "src/app.ts") {
+  return {
+    toolName,
+    toolCallId: toolName,
+    input: {},
+    content: [{ type: "text", text: "Applied edit" }],
+    structuredContent: { ok: true, kind: "edit", classification: "applied", path },
+    isError: false,
+  };
+}
+
+function scriptResult(toolCallId: string) {
+  return { toolName: "codemode", toolCallId, content: [], isError: false };
+}
+
+async function softOrchestrator(config?: Record<string, unknown>): Promise<Harness> {
+  const agentDir = await mkdtemp(join(tmpdir(), "mode-switch-edits-"));
+  if (config) await writeFile(join(agentDir, "mode-switch.json"), JSON.stringify(config));
+  const h = createHarness({ agentDir, policy: "soft" });
+  h.startSession();
+  await h.shortcut("orchestrator");
+  return h;
+}
 
 test("resolveOrchestratorPolicy: env wins over config, config over the soft default", async () => {
   const dir = await mkdtemp(join(tmpdir(), "mode-switch-policy-"));
@@ -1421,211 +1489,243 @@ test("resolveOrchestratorPolicy: a missing config file falls back to soft", asyn
   expect(resolveOrchestratorPolicy(dir, "nonsense")).toEqual({ policy: "soft", invalid: true });
 });
 
-test("shouldNudge: the soft policy nudges only non-md results that did not fail", () => {
-  const result = (overrides: Record<string, unknown>) => ({
-    toolName: "read",
-    input: { path: "src/app.ts" },
-    ...overrides,
-  });
-
-  expect(shouldNudge("orchestrator", "soft", result({}))).toBe(true);
-  expect(shouldNudge("orchestrator", "soft", result({ toolName: "write" }))).toBe(true);
-  expect(shouldNudge("orchestrator", "soft", result({ toolName: "edit" }))).toBe(true);
-  expect(shouldNudge("orchestrator", "soft", result({ isError: true }))).toBe(false);
-  expect(
-    shouldNudge("orchestrator", "soft", result({ input: { path: "docs/notes.md" } })),
-  ).toBe(false);
-  expect(shouldNudge("orchestrator", "soft", result({ toolName: "bash" }))).toBe(false);
-  expect(shouldNudge("orchestrator", "soft", result({ toolName: "grep" }))).toBe(false);
-  expect(shouldNudge("orchestrator", "hard", result({}))).toBe(false);
-  expect(shouldNudge("builder", "soft", result({}))).toBe(false);
+test("shouldNudge: only successful code edits qualify in soft orchestrator mode", () => {
+  expect(shouldNudge("orchestrator", "soft", NATIVE_WRITE)).toBe(true);
+  expect(shouldNudge("orchestrator", "soft", { ...NATIVE_WRITE, toolName: "edit" })).toBe(true);
+  expect(shouldNudge("orchestrator", "soft", { ...NATIVE_WRITE, toolName: "read" })).toBe(false);
+  expect(shouldNudge("orchestrator", "hard", NATIVE_WRITE)).toBe(false);
+  expect(shouldNudge("builder", "soft", NATIVE_WRITE)).toBe(false);
 });
 
-test("shouldNudgeOnTouch: nudges on the first touch and every interval after", () => {
-  const touched = Array.from({ length: 21 }, (_, index) =>
-    shouldNudgeOnTouch(index + 1, 10),
-  );
-  expect(touched.flatMap((nudge, index) => (nudge ? [index + 1] : []))).toEqual([1, 10, 20]);
+test("factory: soft policy appends the advisory only on edits 3 and 6", async () => {
+  const h = await softOrchestrator();
+  expect(h.agentStart()).toEqual(REMINDER_MESSAGE);
 
-  expect(shouldNudgeOnTouch(1, 2)).toBe(true);
-  expect(shouldNudgeOnTouch(2, 2)).toBe(true);
-  expect(shouldNudgeOnTouch(3, 2)).toBe(false);
+  const nativeEdit = { ...NATIVE_WRITE, toolName: "edit", input: { path: " docs/Notes.MD " } };
+  expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+  expect(h.toolResult(nativeEdit)).toBeUndefined();
+  expect(h.toolResult(NATIVE_WRITE)).toEqual(WRITE_WITH_ADVISORY);
+  expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+  expect(h.toolResult(nativeEdit)).toBeUndefined();
+  expect(h.toolResult(NATIVE_WRITE)).toEqual(WRITE_WITH_ADVISORY);
 });
 
-test("factory: soft policy appends the reminder to the first and tenth non-md result", async () => {
-  const h = createHarness({ policy: "soft" });
-  h.startSession();
-  await h.shortcut("orchestrator");
-  h.agentStart(); // consume the switch one-shot
+test("factory: reads, Markdown edits and malformed results do not advance edit cadence", async () => {
+  const h = await softOrchestrator();
+  expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+  expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
 
-  const result = (content: unknown[]) =>
-    h.toolResult({ ...POLICY_READ, content, isError: false });
-
-  // The reminder is appended after the original content, in order.
-  expect(result([{ type: "text", text: "file body" }])).toEqual({
-    content: [
-      { type: "text", text: "file body" },
-      { type: "text", text: REMINDER_TEXT },
-    ],
-  });
-  for (let i = 0; i < 8; i++) expect(result([])).toBeUndefined();
-  expect(result([])).toEqual({
-    content: [{ type: "text", text: REMINDER_TEXT }],
-  });
-  expect(result([])).toBeUndefined();
-});
-
-test("factory: nested soft reminders reach only the visible parent result", async () => {
-  const h = createHarness({ policy: "soft" });
-  h.startSession();
-  await h.shortcut("orchestrator");
-  const child = {
-    ...POLICY_READ,
-    toolCallId: "child",
-    parentToolCallId: "parent",
-    content: [{ type: "text", text: "file body" }],
-    isError: false,
-  };
-  expect(h.toolResult(child)).toBeUndefined();
-  expect(child.content).toEqual([{ type: "text", text: "file body" }]);
-  const parent = {
-    toolName: "codemode",
-    toolCallId: "parent",
-    content: [{ type: "text", text: "script output" }],
-    isError: true,
-  };
-  expect(h.toolResult(parent)).toEqual({
-    content: [...parent.content, { type: "text", text: REMINDER_TEXT }],
-  });
-  expect(parent.isError).toBe(true);
-  expect(h.toolResult(parent)).toBeUndefined();
-});
-
-test("factory: sibling reminders coalesce while distinct parents remain independent", async () => {
-  const h = createHarness({ policy: "soft" });
-  h.startSession();
-  await h.shortcut("orchestrator");
-  for (let i = 1; i <= 20; i++) {
-    expect(
-      h.toolResult({
-        ...POLICY_READ,
-        toolCallId: `child-${i}`,
-        parentToolCallId: i <= 10 ? "first" : "second",
-        content: [],
-        isError: false,
-      }),
-    ).toBeUndefined();
+  for (let i = 0; i < 36; i++) {
+    expect(h.toolResult({ ...NATIVE_WRITE, toolName: "read" })).toBeUndefined();
   }
-  for (const toolCallId of ["first", "second"]) {
-    expect(
-      h.toolResult({ toolName: "codemode", toolCallId, content: [] }),
-    ).toEqual({
-      content: [{ type: "text", text: REMINDER_TEXT }],
-    });
-  }
-});
-
-test("factory: soft reminders follow explicit parents through multiple levels", async () => {
-  const h = createHarness({ policy: "soft" });
-  h.startSession();
-  await h.shortcut("orchestrator");
-  expect(
-    h.toolResult({
-      ...POLICY_READ,
-      toolCallId: "leaf",
-      parentToolCallId: "middle",
-      content: [],
-      isError: false,
-    }),
-  ).toBeUndefined();
-  expect(
-    h.toolResult({
-      toolName: "custom",
-      toolCallId: "middle",
-      parentToolCallId: "root",
-      content: [],
-    }),
-  ).toBeUndefined();
-  expect(
-    h.toolResult({ toolName: "custom", toolCallId: "root", content: [] }),
-  ).toEqual({
-    content: [{ type: "text", text: REMINDER_TEXT }],
-  });
-});
-
-test("factory: ignored nested results do not consume soft reminder cadence", async () => {
-  const h = createHarness({ policy: "soft" });
-  h.startSession();
-  await h.shortcut("orchestrator");
   for (const overrides of [
+    { input: { path: " docs/draft.ts/../notes.md/. " } },
+    { input: undefined },
+    { input: { path: 42 } },
+    { input: { path: " " } },
     { isError: true },
-    { input: { path: "notes.md" } },
-    { content: "malformed" },
+    { isError: undefined },
+    { content: "not an array" },
+    { toolName: "bash", input: { path: "src/app.ts", command: "write src/app.ts" } },
+    { toolName: "codemode", input: { path: "src/app.ts", code: "write it" } },
+    { toolName: "grep" },
   ]) {
-    expect(
-      h.toolResult({
-        ...POLICY_READ,
-        toolCallId: "ignored",
-        parentToolCallId: "parent",
-        content: [],
-        isError: false,
-        ...overrides,
-      }),
-    ).toBeUndefined();
+    expect(h.toolResult({ ...NATIVE_WRITE, ...overrides })).toBeUndefined();
   }
-  expect(
-    h.toolResult({ toolName: "codemode", toolCallId: "parent", content: [] }),
-  ).toBeUndefined();
-  expect(h.toolResult({ ...POLICY_READ, content: [], isError: false })).toEqual(
-    {
-      content: [{ type: "text", text: REMINDER_TEXT }],
-    },
-  );
+  expect(h.toolResult(NATIVE_WRITE)).toEqual(WRITE_WITH_ADVISORY);
+  expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
 });
 
-test("factory: lifecycle resets discard pending nested reminders", async () => {
-  for (const reset of ["mode", "session", "compact", "agent-end"] as const) {
-    const h = createHarness({ policy: "soft" });
-    h.startSession();
-    await h.shortcut("orchestrator");
-    h.toolResult({
-      ...POLICY_READ,
-      toolCallId: "child",
-      parentToolCallId: "parent",
-      content: [],
-      isError: false,
-    });
-    if (reset === "mode") {
-      await h.shortcut("builder");
-      await h.shortcut("orchestrator");
-    } else if (reset === "session") {
-      h.entries = [
-        {
-          type: "custom",
-          customType: "mode-switch",
-          data: { mode: "orchestrator" },
-        },
-      ];
-      h.startSession("resume");
-    } else if (reset === "compact") h.compact();
-    else h.agentEnd();
-    expect(
-      h.toolResult({ toolName: "codemode", toolCallId: "parent", content: [] }),
-    ).toBeUndefined();
-    const direct = h.toolResult({
-      ...POLICY_READ,
-      content: [],
-      isError: false,
-    });
-    expect(direct).toEqual(
-      reset === "agent-end"
-        ? undefined
-        : {
-            content: [{ type: "text", text: REMINDER_TEXT }],
-          },
+test("factory: all six applied Hashline verbs count by the structured destination", async () => {
+  const h = await softOrchestrator();
+  const cases = [
+    { ...hashlineEdit("replace"), input: { path: "notes.md" } },
+    hashlineEdit("replace_match"),
+    hashlineEdit("insert"),
+    hashlineEdit("copy"),
+    hashlineEdit("move"),
+    { ...hashlineEdit("undo_last_change"), input: { path: "src/app.ts" } },
+  ];
+
+  for (const [i, event] of cases.entries()) {
+    expect(h.toolResult(event)).toEqual(
+      i === 2 || i === 5
+        ? { content: [...event.content, EDIT_ADVISORY], structuredContent: event.structuredContent }
+        : undefined,
     );
   }
 });
+
+test("factory: only the applied final member of a Hashline batch counts", async () => {
+  const h = await softOrchestrator();
+  const event = hashlineEdit("replace");
+  const resultForBatch = (id: number, last: boolean) => ({
+    ...event,
+    details: { batch: { id, last } },
+  });
+
+  expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+  expect(h.toolResult(resultForBatch(1, false))).toBeUndefined();
+  expect(h.toolResult(resultForBatch(1, false))).toBeUndefined();
+  expect(h.toolResult(resultForBatch(1, true))).toBeUndefined();
+  expect(h.toolResult(resultForBatch(2, false))).toBeUndefined();
+  expect(h.toolResult(resultForBatch(2, true))).toEqual({
+    content: [...event.content, EDIT_ADVISORY],
+    structuredContent: event.structuredContent,
+  });
+  expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+});
+
+test("factory: Hashline no-ops, failures, aborted batches and unknown destinations do not count", async () => {
+  const h = await softOrchestrator();
+  const event = hashlineEdit("replace");
+  const { structuredContent } = event;
+  expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+  expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+
+  for (const payload of [
+    { ...structuredContent, ok: false },
+    { ...structuredContent, classification: "noop" },
+    { ...structuredContent, kind: "read" },
+    { ...structuredContent, path: undefined },
+    { ...structuredContent, path: 42 },
+    { ...structuredContent, path: "  " },
+    undefined,
+    null,
+    "applied edit",
+  ]) {
+    expect(h.toolResult({ ...event, input: NATIVE_WRITE.input, structuredContent: payload })).toBeUndefined();
+  }
+  expect(h.toolResult({ ...event, isError: true })).toBeUndefined();
+  expect(h.toolResult({ ...event, details: { batch: { id: 1, last: false, aborted: true } } })).toBeUndefined();
+  expect(h.toolResult({
+    ...event,
+    details: { batch: { id: 1, last: true } },
+    structuredContent: { ok: false, kind: "error", error: { code: "E_OP_ABORTED" } },
+    isError: true,
+  })).toBeUndefined();
+  for (const toolName of ["copy", "move"]) {
+    expect(h.toolResult({
+      ...hashlineEdit(toolName, " docs/draft.ts/../notes.md/. "),
+      input: { source_from: "bbbbb", source_to: "bbbbb", anchor: "aaaaa", direction: "after" },
+    })).toBeUndefined();
+  }
+  expect(h.toolResult(NATIVE_WRITE)).toEqual(WRITE_WITH_ADVISORY);
+  expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+});
+
+test.each([[2, 3], [3, 2], [2, 1]])(
+  "factory: start interval %i and edit interval %i run independently",
+  async (reminderInterval, editReminderInterval) => {
+    const h = await softOrchestrator({ reminderInterval, editReminderInterval });
+    expect(h.agentStart()).toEqual(REMINDER_MESSAGE);
+
+    for (let i = 1; i <= 6; i++) {
+      expect(h.toolResult(NATIVE_WRITE)).toEqual(
+        i % editReminderInterval === 0 ? WRITE_WITH_ADVISORY : undefined,
+      );
+      expect(h.agentStart()).toEqual(i % reminderInterval === 0 ? REMINDER_MESSAGE : undefined);
+    }
+  },
+);
+
+test("factory: nested sibling reminders coalesce even when the visible script fails", async () => {
+  const h = await softOrchestrator();
+  for (let i = 1; i <= 7; i++) {
+    const child = { ...hashlineEdit("replace"), toolCallId: `child-${i}`, parentToolCallId: "parent" };
+    const before = structuredClone(child);
+    expect(h.toolResult(child)).toBeUndefined();
+    expect(child).toEqual(before);
+  }
+
+  const parent = {
+    ...scriptResult("parent"),
+    content: [
+      { type: "text", text: "script stopped after writing" },
+      { type: "image", mimeType: "image/png", data: "AA==" },
+    ],
+    structuredContent: { partial: [1, 2] },
+    details: { error: "script failed" },
+    usage: { input: 2, output: 1 },
+    isError: true,
+  };
+  const before = structuredClone(parent);
+  const patch = h.toolResult(parent);
+  expect(patch).toEqual({
+    content: [...before.content, EDIT_ADVISORY],
+    structuredContent: before.structuredContent,
+  });
+  expect(parent).toEqual(before);
+  expect(h.toolResult(parent)).toBeUndefined();
+  expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+  expect(h.toolResult(NATIVE_WRITE)).toEqual(WRITE_WITH_ADVISORY);
+});
+
+test("factory: completed nested edits queue reminders for their own interleaved parents", async () => {
+  const h = await softOrchestrator();
+  for (const [i, parentToolCallId] of ["left", "right", "left", "right", "left", "right"].entries()) {
+    expect(h.toolResult({ ...NATIVE_WRITE, toolCallId: `child-${i}`, parentToolCallId })).toBeUndefined();
+  }
+  expect(h.toolResult(scriptResult("unrelated"))).toBeUndefined();
+  for (const parent of ["right", "left"]) {
+    expect(h.toolResult(scriptResult(parent))).toEqual({ content: [EDIT_ADVISORY] });
+    expect(h.toolResult(scriptResult(parent))).toBeUndefined();
+  }
+});
+
+test("factory: pending reminders follow explicit parents through multiple levels", async () => {
+  const h = await softOrchestrator();
+  expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+  expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+  expect(h.toolResult({ ...NATIVE_WRITE, toolCallId: "leaf", parentToolCallId: "middle" })).toBeUndefined();
+  expect(h.toolResult({ ...scriptResult("middle"), parentToolCallId: "root" })).toBeUndefined();
+  expect(h.toolResult({ ...scriptResult("root"), content: null })).toBeUndefined();
+  expect(h.toolResult(scriptResult("root"))).toBeUndefined();
+
+  expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+  expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+  expect(h.toolResult({ ...NATIVE_WRITE, toolCallId: "other-leaf", parentToolCallId: "other-middle" })).toBeUndefined();
+  expect(h.toolResult({ ...scriptResult("other-middle"), parentToolCallId: "other-root" })).toBeUndefined();
+  expect(h.toolResult(scriptResult("other-root"))).toEqual({ content: [EDIT_ADVISORY] });
+});
+
+test.each(["mode", "resume", "new", "compact", "agent-end", "same-mode"] as const)(
+  "factory: %s keeps or resets reminder progress at the right boundary",
+  async (boundary) => {
+    const h = await softOrchestrator();
+    expect(h.agentStart()).toEqual(REMINDER_MESSAGE);
+    for (let i = 0; i < 9; i++) expect(h.agentStart()).toBeUndefined();
+    for (let i = 1; i <= 5; i++) {
+      expect(h.toolResult({ ...NATIVE_WRITE, toolCallId: `child-${i}`, parentToolCallId: "parent" })).toBeUndefined();
+    }
+
+    if (boundary === "mode") {
+      await h.shortcut("builder");
+      await h.shortcut("orchestrator");
+    } else if (boundary === "new") {
+      h.beforeSwitch("new");
+      h.startSession("new");
+    } else if (boundary === "resume") {
+      h.entries = [{ type: "custom", customType: "mode-switch", data: { mode: "orchestrator" } }];
+      h.startSession("resume");
+    } else if (boundary === "compact") h.compact();
+    else if (boundary === "agent-end") h.agentEnd();
+    else await h.shortcut("orchestrator");
+
+    expect(h.toolResult(scriptResult("parent"))).toEqual(
+      boundary === "same-mode" ? { content: [EDIT_ADVISORY] } : undefined,
+    );
+    expect(h.agentStart()).toEqual(REMINDER_MESSAGE);
+    expect(h.agentStart()).toBeUndefined();
+    if (boundary === "agent-end" || boundary === "same-mode") {
+      expect(h.toolResult(NATIVE_WRITE)).toEqual(WRITE_WITH_ADVISORY);
+    } else {
+      expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+      expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+      expect(h.toolResult(NATIVE_WRITE)).toEqual(WRITE_WITH_ADVISORY);
+    }
+  },
+);
 
 test("factory: hard policy still blocks nested file calls", async () => {
   const h = createHarness({ policy: "hard" });
@@ -1649,23 +1749,18 @@ test("factory: hard policy still blocks nested file calls", async () => {
       }),
     ).toBeUndefined();
   }
+  expect(h.toolCall({ toolName: "replace", input: { path: "src/app.ts" } })).toBeUndefined();
 });
 
-test("factory: soft policy leaves md, failed, unrelated and builder results untouched", async () => {
-  const h = createHarness({ policy: "soft" });
-  h.startSession();
-  await h.shortcut("orchestrator");
-  h.agentStart(); // consume the switch one-shot
-
-  const result = (event: Record<string, unknown>) => h.toolResult({ content: [], ...event });
-
-  expect(result({ ...POLICY_READ, isError: true })).toBeUndefined();
-  expect(result({ ...POLICY_READ, input: { path: "docs/notes.md" }, isError: false })).toBeUndefined();
-  expect(result({ toolName: "bash", input: { command: "ls" }, isError: false })).toBeUndefined();
-
+test("factory: builder edits stay quiet and do not advance the orchestrator cadence", async () => {
+  const h = await softOrchestrator();
   await h.shortcut("builder");
-  h.agentStart();
-  expect(result({ ...POLICY_READ, isError: false })).toBeUndefined();
+  expect(h.agentStart()).toEqual(BUILDER_REMINDER_MESSAGE);
+  for (let i = 0; i < 3; i++) expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+  await h.shortcut("orchestrator");
+  expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+  expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
+  expect(h.toolResult(NATIVE_WRITE)).toEqual(WRITE_WITH_ADVISORY);
 });
 
 test("factory: the hard policy blocks instead of nudging", async () => {
@@ -1674,7 +1769,7 @@ test("factory: the hard policy blocks instead of nudging", async () => {
   await h.shortcut("orchestrator");
   h.agentStart(); // consume the switch one-shot
 
-  expect(h.toolResult({ ...POLICY_READ, content: [], isError: false })).toBeUndefined();
+  for (let i = 0; i < 3; i++) expect(h.toolResult(NATIVE_WRITE)).toBeUndefined();
   expect(blocked(h.toolCall({ toolName: "read", input: { path: "src/app.ts" } }))).toBe(true);
 });
 
@@ -1685,27 +1780,6 @@ test("factory: the soft policy passes the orchestrator gate", async () => {
 
   expect(h.toolCall({ toolName: "read", input: { path: "src/app.ts" } })).toBeUndefined();
   expect(blocked(h.toolCall({ toolName: "write", input: { path: "src/app.ts" } }))).toBe(false);
-});
-
-test("factory: the soft touch counter resets on mode switch and compact", async () => {
-  const h = createHarness({ policy: "soft" });
-  h.startSession();
-  await h.shortcut("orchestrator");
-  h.agentStart(); // consume the switch one-shot
-
-  const touch = () => h.toolResult({ ...POLICY_READ, content: [], isError: false });
-  const nudge = { content: [{ type: "text", text: REMINDER_TEXT }] };
-
-  expect(touch()).toEqual(nudge); // touches == 1
-  expect(touch()).toBeUndefined(); // touches == 2
-
-  await h.shortcut("builder");
-  await h.shortcut("orchestrator");
-  h.agentStart(); // consume the switch one-shot
-  expect(touch()).toEqual(nudge); // the first touch after re-entering the mode
-
-  h.compact("manual");
-  expect(touch()).toEqual(nudge); // the first touch after compaction
 });
 
 test("factory: an invalid PI_ORCHESTRATOR_POLICY warns and keeps the configured policy", async () => {
@@ -1725,19 +1799,6 @@ test("factory: an invalid PI_ORCHESTRATOR_POLICY warns and keeps the configured 
 
   await h.shortcut("orchestrator");
   expect(blocked(h.toolCall({ toolName: "read", input: { path: "src/app.ts" } }))).toBe(true);
-});
-
-test("factory: a malformed tool result consumes no soft touch", async () => {
-  const h = createHarness({ policy: "soft" });
-  h.startSession();
-  await h.shortcut("orchestrator");
-  h.agentStart(); // consume the switch one-shot
-
-  expect(h.toolResult({ ...POLICY_READ, content: "not-an-array", isError: false })).toBeUndefined();
-  // The skipped result must not advance the cadence: this is still touch 1.
-  expect(h.toolResult({ ...POLICY_READ, content: [], isError: false })).toEqual({
-    content: [{ type: "text", text: REMINDER_TEXT }],
-  });
 });
 
 // ---------------------------------------------------------------------------
