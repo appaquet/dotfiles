@@ -1,7 +1,5 @@
-# Public stand-in for the private `secrets` input, so configurations evaluate without access to it. `STUB_PRIVATE=1
-# ./x check` swaps it in. It holds only option names and fake values: never activate anything built with it.
-#
-# Update it in the same change that uses a new module from `inputs.secrets` or a new `config.sops.secretsFiles` name.
+# Stubbed version of the secrets repo.
+# `STUB_PRIVATE=1 ./x check` swaps it in.
 {
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable"; # the root flake makes this follow its own
 

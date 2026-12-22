@@ -166,7 +166,7 @@ let
     text = ''
       ${environmentScript}
 
-      agent_dir="$HOME/.pi/agent"
+      agent_dir="''${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
       settings_file="$agent_dir/settings.json"
       lock_file="$agent_dir/.settings.json.lock"
       tmp_file=""

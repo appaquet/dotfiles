@@ -137,6 +137,15 @@ in
         agent-instructions = validatedPackage "agent-instructions" jjInstructions acceptanceChecks.jj;
 
         pi-nono-smoke = piRuntimeChecks.nonoSmoke;
+
+        pi-stubbed = import ./pi/stubbed.nix {
+          inherit
+            inputs
+            inputs'
+            instructionModules
+            pkgs
+            ;
+        };
       };
 
       checks = {
