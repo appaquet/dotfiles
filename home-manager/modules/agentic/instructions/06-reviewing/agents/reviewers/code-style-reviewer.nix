@@ -16,10 +16,8 @@
         ## General Guidelines
 
         <code-style-reviewer-guidelines>
-        * Code strictly adhering to ${scope.blocks."code-insert-checklist".reference}
-        * Error handling follows ${
-          scope.blocks."error-handling".reference
-        } and is consistent with surrounding code
+        * Code strictly adhering to ${scope.blocks."code-style".reference}
+        * Error handling is consistent with surrounding code
         * Code can be understood by a junior developer
         * Deeply nested conditions extractable with early return
         * Functions are short (aim max ~100), focused, do one thing well

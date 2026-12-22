@@ -19,8 +19,6 @@
 
         * TODO-driven: iterate through TODOs/stubs using ${scope.blocks.testing-principles.reference}.
 
-        * Follow existing patterns, use existing libraries. Don't reinvent.
-
         * Follow a SR&ED methodology: persist new uncertainties, hypothesis, decisions, insights,
           failed approaches to phase doc
 
@@ -30,17 +28,13 @@
 
         * When you wait on or poll something, first confirm from the tool's help what ends the wait, and that it ends on the outcome you were asked for, not on an earlier step. Bound it and make sure it watches what you started; otherwise a broken wait silently runs forever
 
-        ${scope.blocks."code-insert-checklist".embed}
-
-        ${scope.blocks."testing-principles".embed}
-
-        ${scope.blocks."development-completion-checklist".embed}
+        ${scope.blocks."code-style".embed}
 
         ${scope.blocks."code-commenting".embed}
 
-        ${scope.blocks."error-handling".embed}
+        ${scope.blocks."testing-principles".embed}
 
-        ${scope.blocks."code-organization-order".embed}
+        ${scope.blocks."definition-of-done".embed}
       '';
     };
 }

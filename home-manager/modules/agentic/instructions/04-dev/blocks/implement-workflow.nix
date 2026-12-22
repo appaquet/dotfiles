@@ -55,7 +55,7 @@
              scope.blocks."sub-agent-selection".reference
            } when the task needs a different agent
 
-        6. Validate ${scope.blocks."development-completion-checklist".reference}
+        6. Validate ${scope.blocks."definition-of-done".reference}
 
         7. Validate formatting, linting, tests done
 

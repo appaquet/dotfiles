@@ -12,8 +12,7 @@
         * No references to bugs, tickets, investigations, etc.
 
       * Doc comments (on struct/function/class/module)
-        * Non-temporal
-        * Describe WHAT they are, not how they evolved
+        * Describe WHAT they are
         * 2-3 sentences, should be understanble by juniors
 
       * Inline comments (within bodies)
