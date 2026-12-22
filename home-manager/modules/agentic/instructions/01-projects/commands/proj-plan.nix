@@ -43,9 +43,7 @@
         4. Research, clarify and plan
             ${scope.blocks."plan-procedure".embed}
 
-        5. Report your understanding using ${scope.blocks.context-understanding.reference}. If understanding < 10/10, suggest ${
-          scope.commands."ctx-improve".reference
-        }
+        5. Report your understanding using ${scope.blocks.context-understanding.reference}, listing assumed defaults and pending decisions. I review them when I engage; a pending decision I leave unanswered stays pending
 
         6. Write plan to docs
            * Use ${scope.skills."project-docs".reference} for project and phase document rules.

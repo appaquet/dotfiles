@@ -34,11 +34,10 @@
            * Flag tasks that are done but not marked ✅
            * Flag phases where all tasks `[x]` but phase still 🔄
            * Flag requirements where linked work done but still 🔄
-             * ${scope.harness.prose.questions.request} before marking ✅
+           * Recommend marking them ✅ in the findings; never mark them yourself
 
         6. Triage Inbox items (if section exists)
-           * For each item, propose to user: convert to requirement, add as phase task, move to Questions, or discard. Delete after.
-             * ${scope.harness.prose.questions.request} to confirm any triage decisions
+           * For each item, propose in the findings: convert to requirement, add as phase task, move to Questions, or discard. Delete it once the triage is approved.
 
         7. Present findings
            * Group issues by category

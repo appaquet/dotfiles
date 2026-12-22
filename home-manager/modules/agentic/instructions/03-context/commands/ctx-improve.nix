@@ -32,7 +32,7 @@
         5. Update project files
            * Flush any remaining accumulated questions, answers, investigation outcomes and decisions to the relevant project files, following ${
              scope.skills."project-docs".reference
-           }. If unclear, ask user.
+           }.
 
         6. **STOP**: User decides next action.
       '';

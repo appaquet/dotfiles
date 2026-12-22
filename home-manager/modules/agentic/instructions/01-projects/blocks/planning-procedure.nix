@@ -18,6 +18,7 @@
           scope.blocks."decision-ownership".reference
         } gives me.
         * Note all planning decisions, questions and answers, investigation outcomes, key decisions, etc.
+        * Record decisions of mine you took as assumed defaults and those still pending, in the Questions & Investigations format.
 
         * Break into logical phases.
         * Identify key files and components

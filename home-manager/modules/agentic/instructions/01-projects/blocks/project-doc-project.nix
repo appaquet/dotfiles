@@ -36,7 +36,7 @@
           * Update an existing requirement instead of creating a parallel one.
           * Keep all requirements in one section; do not break it down except for Out of Scope subsections.
           * Group related requirements logically when helpful.
-          * Always ask the user before marking a requirement complete; never assume it is complete.
+          * Never mark a requirement complete yourself; recommend it in your debrief when it appears complete.
 
           #### Requirement format
 
@@ -58,7 +58,7 @@
 
           ### Questions & Investigations (optional)
 
-          Maintain a checklist of questions, decisions, and investigation records. Capture uncertainties when encountered and outcomes when discovered. Record every question asked during planning or implementation with its answer. Follow the creation and updates timing policy.
+          Maintain a checklist of questions, decisions, and investigation records. Capture uncertainties when encountered and outcomes when discovered. Record every question asked during planning or implementation with its answer. A decision of mine you took as a default is a checked item whose result starts with `Assumed (AP can overturn):`; a decision still mine stays unchecked, with why it matters, what it blocks and your recommendation. Follow the creation and updates timing policy.
 
           Format:
           ```markdown
@@ -66,7 +66,10 @@
             * Uncertainty: Unknown if X supports concurrent Z
             * Tried: Prototype with X, hit limitation W
             * Result: Switched to V, handles concurrency natively
-          * [ ] Q: Will approach A scale to N?
+          * [x] Q: Which default for X?
+            * Result: Assumed (AP can overturn): Y, because Z
+          * [ ] Q: Should W be on by default?
+            * Why it matters, what it blocks, recommendation
           ```
 
         ${scope.forHarness {
@@ -90,8 +93,8 @@
           * Use status markers: `⬜` Not started, `🔄` In progress, `✅` Complete.
           * Include a link to each phase document and an always-present two- or three-sentence summary.
           * Update a phase summary when its scope changes significantly.
-          * Never mark a phase `✅`; when it appears complete, ask the user except during an informational briefing or at the end of implementation.
-          * When resuming work and multiple phases are `🔄`, ask the user which phase to focus on; for an informational briefing, report them without asking.
+          * Never mark a phase `✅`; when it appears complete, recommend it in your briefing or debrief.
+          * When resuming work and multiple phases are `🔄`, pick the one the checkpoint and the request point to and state the choice; for an informational briefing, report them all.
           * Example:
             ```markdown
             ### 🔄 01 Phase: Auth

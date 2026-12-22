@@ -14,7 +14,7 @@
 
         * Debriefing, after completing work:
           * What you did, learned and deviations from plan
-          * Notable decisions you made on my behalf, one line each
+          * Notable decisions and assumed defaults you took on my behalf, one line each
           * Any blockers
           * Expected next steps
 

@@ -20,7 +20,7 @@
         * [ ] Have test strategy used to iterate: [describe approach]
         * [ ] Know which files to modify: [list files]
         * [ ] Know success criteria / ACs: [state acceptance criteria per task]
-        * [ ] Decisions: mine resolved, yours made and recorded: [list decisions you made, one line each]
+        * [ ] Decisions: yours made and recorded, mine assumed or pending: [decisions you made and assumed defaults, one line each; decisions still mine]
         * [ ] Have web searched to ensure fresh decisions: [list search queries and key findings]
       '';
     };

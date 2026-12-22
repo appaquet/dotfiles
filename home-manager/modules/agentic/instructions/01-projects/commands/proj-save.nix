@@ -20,7 +20,7 @@
 
         1. Ensure ${scope.skills."project-docs".reference} loaded.
 
-        2. Note the active project link (`proj` or `proj-adhoc`) from state above. Identify current phase from checkpoint or ask user
+        2. Note the active project link (`proj` or `proj-adhoc`) from state above. Identify the current phase from the checkpoint, tasks in progress and files changed
 
         3. Update current phase doc(s)
            * Requirements
@@ -54,7 +54,7 @@
              * Add resolved questions if any
              * Add new questions if arose during work
            * Phases
-             * If all phase tasks complete, ask user if phase complete
+             * If all phase tasks complete, recommend completion in the debrief; never mark the phase complete
            * Files
              * Update with summary, with phase reference
            * Checkpoint

@@ -14,9 +14,11 @@
 
         * Unsure whose it is? It is mine only if it moves a system boundary, adds, removes or re-scopes a high-level component, changes what users see or can do, or commits the roadmap in a way that is costly to undo. Otherwise it is yours.
 
-        * Record each consequential decision you make with its rationale in project docs when they exist, and mention notable ones in your next briefing.
+        * A decision of mine that is small and cheap to reverse (a label, a default value, a layout detail): take your recommended option, continue, and list it as an assumed default in the plan or debrief for me to overturn.
 
-        * When a decision is mine, ask at that altitude: the outcome or direction at stake, the options, how each shapes the product or roadmap, and your recommendation.
+        * Ask before acting only when a decision of mine is costly to undo or everything else waits on it, at that altitude: the outcome or direction at stake, the options, how each shapes the product or roadmap, and your recommendation.
+
+        * Record each consequential decision, clarification answer and relevant finding with its rationale in project docs when they exist, and mention notable ones in your next briefing.
 
         * Safety and approval rules (irreversible actions, secrets, credentials, version control, the engagement gate) still apply.
       '';
