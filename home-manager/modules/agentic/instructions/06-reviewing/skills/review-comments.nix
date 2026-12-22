@@ -52,9 +52,11 @@
           } live in a temporary review change on top of the work. Its `private:` prefix keeps it from being promoted or pushed, so it must be folded away:
           * Make fixes in a child change of the review change, never in the review change itself
           * Remove each comment in the child change once fixed, or once AP dismisses it
-          * When no comment from the review change remains, fold the review change into the fix change with `jj squash --from <review change> --into <fix change>`, following the non-parent squash safety in ${
+          * Once all comments from this review are resolved and removed, follow the safety checks in ${
             scope.skills."version-control".reference
-          }. Only the fixes remain
+          }. Verify that both changes are yours to rewrite and that the review change added only those comments and is the sole parent of the fix change `@`
+          * Save the fix's full commit ID and `unreviewed:` description. Squash the entire fix child into the review parent with `jj squash -m "<saved fix description>"` to preserve the tested tree. `-u` would keep the private review message
+          * Verify `@` is new and empty, `@-` has the review change ID and the fix description, and `jj diff --from <saved commit ID> --to @- --git` is empty. STOP and report any mismatch or conflict
         '';
       };
   };

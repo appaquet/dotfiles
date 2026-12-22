@@ -16,6 +16,7 @@
         ## Instructions
 
         * Give the agent enough context to understand the task and know where to look, then clear instructions about what to accomplish and which boundaries to respect. Leave execution choices to the agent unless a specific procedure is necessary.
+        * For counterintuitive tool behavior, explain enough for the agent to predict outcomes beyond the documented recipes. Use a small example when it makes the distinction clearer.
         * Write compact, direct, imperative instructions. Prefer what to do and why; use prohibitions for safety boundaries and concrete recurring failures. Specify ordered steps only when order matters. Remove redundant prose without dropping conditions, scope, or exceptions.
         * Keep structure simple and related guidance together. Use the relevant artifact section below; do not turn every concern into a separate top-level section or force every artifact into the same template.
         * Use `*` for ordinary unordered lists; keep `-` only in fenced or literal output templates. Never mix ordinary marker styles in one rendered file.
@@ -26,6 +27,8 @@
         ### Editing and reviewing instructions
 
         * Before editing, read surrounding instructions, identify the authoritative source and the intended behavioral change, and propose the smallest sufficient edit for approval. If it is unclear what or where to edit, STOP and ask.
+        * When learning from a failure, distinguish missing knowledge, misunderstood guidance, a flawed instruction, and a sound instruction the agent missed. Address the cause rather than repeating steps the agent already got right.
+        * Before adding warnings, exceptions or recovery steps, look for a simpler approach that avoids the failure.
         * Load similar or surrounding instruction files for patterns. Do reconnaissance to find edit locations before proposing a plan.
         * Preserve unrelated wording and local syntax/style.
         * If Nixantic or the dotfiles setup takes too long to locate, propose improving the authoritative `AGENTS.md` or `CLAUDE.md` guidance.

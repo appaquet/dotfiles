@@ -92,10 +92,21 @@
 
           `jj restore <paths...>` restores paths in `@` from its parents. `jj restore` without paths restores the whole working-copy change from its parents but keeps the now-empty change and its description. `jj restore -c <rev>` reverses the changes introduced by a revision.
 
+          ## How `jj squash` works
+
+          `jj squash -u --from <A> --into <B> [<paths...>]` moves edits relative to A's parents, not a snapshot of A. B keeps its change ID. `-u` keeps B's description and `-m` replaces it; neither controls file contents.
+
+          * Paths limit what moves. Unselected edits stay in A. By default jj abandons an emptied source. If it abandons `@`, expect a new empty working-copy change
+          * Child into parent: squashing the entire child into its sole parent gives the parent the child's exact tree. Prefer this direction to preserve the child's final contents
+          * Ancestor into descendant: jj first rebases descendants without the selected edits, then applies those edits to the destination. Deleted lines can return without a conflict
+
+          For example, parent A adds a comment and child B removes it. Squashing B into A leaves the comment absent. Squashing A into B can bring it back because B's deletion has nothing to remove during the rebase.
+
+          Predict the resulting graph and file contents before squashing, then verify both.
+
           ## Recipes
 
           * Move a file path in the working copy: plain `mv <old> <new>` (no jj command exists for this); the next `jj` command snapshots the move
-          * Move file content from one change into another: `jj squash --from <A> --into <B> <paths...>`; an emptied source change is abandoned automatically
           * Modify an existing change without `jj edit`: `jj new <rev>`, make the change, then `jj squash -u`; use `jj edit <rev>` only when its direct behavior is intended (it replaces the whole working tree and can abandon the previous empty `@`) and the target is conflict-free
           * Resolve a conflicted revision: in a child created by `jj new <change_id>`, resolve the markers, inspect with `jj diff`, then `jj squash -u`; never `jj edit` the conflicted revision
           * Rollback and consolidate: create rollback points before implementation, refactoring, or review fixes; at completion, consolidate only `unreviewed:` changes created in this session (in-flight legacy `private: agent:` changes may still appear; consolidate them the same way; normally one change for ad-hoc work or one per phase). Project documents kept in this repository should travel with the work change they document
@@ -148,7 +159,7 @@
           * `jj rebase -r` moves only selected revisions; descendants remain at the old location and lose the selected revisions' contribution
           * After every graph write, re-read the graph before choosing another target; never use `@--` or deeper relative revisions for writes
 
-          If a destructive target has content or its ownership is uncertain, STOP and ask.
+          STOP and ask if ownership is uncertain or a destructive target has content. For a squash, expected content in the verified destination is fine; STOP if any work is at risk of being discarded.
 
           ## Recovery
 
