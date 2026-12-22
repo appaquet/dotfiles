@@ -30,6 +30,10 @@ in
     };
 
     settings = {
+      # The MCP extension activates codemode only after hashline has registered its tools, which makes
+      # hashline's rules change after the first message. On providers that can't take prompt updates
+      # mid-conversation, that loses the prompt cache and earlier thinking.
+      defaultTools = [ "+codemode" ];
       doubleEscapeAction = "tree";
       hideThinkingBlock = false;
       notices = {
