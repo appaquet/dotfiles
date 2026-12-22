@@ -34,14 +34,37 @@ test.each(uncompactedCases)("does not add recovery for %s", async (_case, messag
   expect(await apply(messages)).toEqual(messages);
 });
 
-test("inserts one hidden note before the retained messages without mutating them", async () => {
-  const apply = await contextHook();
-  const messages = [compaction(firstCycle), branchSummary, ...retainedToolExchange(), correction];
-
+test("places recovery after retained tools even when the new prompt shares their timestamp", async () => {
+  const retained = [branchSummary, ...retainedToolExchange()];
+  const apply = await contextHook(retained.length);
+  const prompt = user("test", retained.at(-1)!.timestamp);
+  const messages = [compaction(firstCycle), ...retained, prompt];
   const output = await apply(messages);
 
   expect(output).not.toBe(messages);
-  expectRecovery(output, messages, firstCycle);
+  expectRecovery(output, messages, firstCycle, 4);
+  expect(await apply([...output, correction])).toEqual([...output, correction]);
+  const reopened = await contextHook(retained.length);
+  expect(await reopened(messages)).toEqual(output);
+});
+
+test("keeps the pending overflow prompt last on retry and the note stable afterward", async () => {
+  const apply = await contextHook(2);
+  const messages = [compaction(firstCycle), branchSummary, user("retry", firstCycle - 1)];
+  const output = await apply(messages);
+
+  expectRecovery(output, messages, firstCycle, 2);
+  expect(await apply([...messages, correction])).toEqual([...output, correction]);
+});
+
+test("keeps a tool continuation cacheable without splitting its call and result", async () => {
+  const apply = await contextHook(3);
+  const messages = [compaction(firstCycle), branchSummary, ...retainedToolExchange()];
+  const output = await apply(messages);
+
+  expectRecovery(output, messages, firstCycle, 2);
+  const [nextCall] = retainedToolExchange();
+  expect(await apply([...messages, nextCall])).toEqual([...output, nextCall]);
 });
 
 test("keeps the same note on retries, later turns, and reopen, without duplicating it", async () => {
@@ -87,19 +110,19 @@ test("uses only the active projection across compactions, agents, and branches",
   expect(await lead([branchSummary, correction])).toEqual([branchSummary, correction]);
 });
 
-function expectRecovery(output: Messages, input: Messages, cycle: number) {
-  const note = output[1];
-  if (note?.role !== "custom") throw new Error("Expected a custom recovery note after the summary");
+function expectRecovery(output: Messages, input: Messages, cycle: number, index = 1) {
+  const note = output[index];
+  if (note?.role !== "custom") throw new Error("Expected a recovery note at the compaction boundary");
   expect(note).toMatchObject({ customType: "project-compaction", display: false });
   const text = typeof note.content === "string"
     ? note.content
     : note.content.map((part) => part.type === "text" ? part.text : "").join("");
   expect(text).toContain(`agentic-proj-docs # recovery-${cycle}`);
-  expect(output).toEqual([input[0], note, ...input.slice(1)]);
+  expect(output).toEqual([...input.slice(0, index), note, ...input.slice(index)]);
   return note;
 }
 
-async function contextHook() {
+async function contextHook(retained = 0) {
   let handler: ContextHandler | undefined;
   const sideEffect = mock(() => {
     throw new Error("Recovery must only transform request messages");
@@ -122,7 +145,16 @@ async function contextHook() {
     if (!handler) throw new Error("No context handler registered");
     const event: ContextEvent = { type: "context", messages };
     deepFreeze(event);
-    const result = await handler(event, {} as ExtensionContext);
+    const entries = messages
+      .filter(message => message.role !== "custom" || message.customType !== "project-compaction")
+      .map((message, index) => ({
+        sourceEntry: index === 0
+          ? { type: "compaction", id: "checkpoint", timestamp: new Date(message.timestamp).toISOString() }
+          : { type: "message", parentId: index === retained + 1 ? "checkpoint" : "other" },
+        messages: [message],
+      }));
+    const ctx = { sessionManager: { buildSessionProjection: () => ({ entries }) } } as unknown as ExtensionContext;
+    const result = await handler(event, ctx);
     expect(sideEffect).not.toHaveBeenCalled();
     return result?.messages ?? messages;
   };

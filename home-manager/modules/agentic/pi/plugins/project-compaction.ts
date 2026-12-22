@@ -1,10 +1,10 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ContextEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const PROJECT_COMPACTION_TYPE = "project-compaction";
 
 /** Adds a read-first reminder to requests using an active compaction summary. */
 export default function projectCompaction(pi: ExtensionAPI): void {
-  pi.on("context", ({ messages }) => {
+  pi.on("context", ({ messages }, ctx) => {
     const summary = messages.find((message) => message.role === "compactionSummary");
     if (!summary || !Number.isSafeInteger(summary.timestamp) || summary.timestamp < 0) return;
 
@@ -16,21 +16,51 @@ export default function projectCompaction(pi: ExtensionAPI): void {
       timestamp: summary.timestamp,
     };
 
-    // Keep the reminder outside the summary and leave the retained tail in place.
-    return {
-      messages: messages.flatMap((message): typeof messages => {
-        if (message === summary) return [message, note];
-        if (message.role === "custom" && message.customType === PROJECT_COMPACTION_TYPE) return [];
-        return [message];
-      }),
-    };
+    const output = messages.filter(message => message.role !== "custom" || message.customType !== PROJECT_COMPACTION_TYPE);
+    const start = output.indexOf(summary) + 1;
+    const index = recoveryIndex(ctx, output, start, summary.timestamp);
+    output.splice(index, 0, note);
+    return { messages: output };
   });
+}
+
+function recoveryIndex(ctx: ExtensionContext, messages: ContextEvent["messages"], start: number, timestamp: number) {
+  // Pi projects the checkpoint first, then retained entries, then the checkpoint's
+  // children. Entry ancestry distinguishes messages even when their clocks tie.
+  const { entries } = ctx.sessionManager.buildSessionProjection();
+  const checkpoint = entries[0]?.sourceEntry;
+  if (checkpoint?.type !== "compaction" || Date.parse(checkpoint.timestamp) !== timestamp) return start;
+
+  let index = start;
+  for (const entry of entries.slice(1)) {
+    if (entry.sourceEntry.parentId === checkpoint.id) break;
+    for (const retained of entry.messages) {
+      // If another hook rewrote history, fall back rather than split a tool exchange.
+      const current = messages[index];
+      if (current?.role !== retained.role || current.timestamp !== retained.timestamp) return start;
+      index++;
+    }
+  }
+
+  // On a retry with no fresh prompt, pi-cached-compaction needs the last
+  // message to be a saved entry. Keep any pending tool exchange together.
+  if (index === start) return start;
+  const last = messages[index - 1];
+  if (last.role === "user") return index - 1;
+  if (messages[index]?.role === "user") return index;
+  if (last.role === "custom") return index - 1;
+  if (last.role !== "toolResult") return index;
+
+  while (index > start && messages[index - 1].role === "toolResult") index--;
+  return index > start && messages[index - 1].role === "assistant" ? index - 1 : start;
 }
 
 function recoveryInstruction(timestamp: number): string {
   const cycle = `recovery-${timestamp}`;
 
-  return `Project recovery (${cycle}): Silently restore context before continuing your assignment. If this cycle is complete, do not repeat it; if underway, finish the remaining steps. Discovery alone is not completion, and older cycles' calls and reads do not count.
+  return `Project recovery (${cycle}): Before replying, asking a question or starting other work, silently restore project context. Everything above this note predates this compaction, including any reports of completed reads.
+
+Count only actual tool calls and results for this cycle below this note. If the tagged discovery and required reads are complete, continue normally. If partially done, finish the remaining steps. Otherwise start now.
 
 Read the project-docs and version-control skills for read-only guidance. Within your role's permissions, verify your assigned workspace for repo work with \`agentic-vcs-context\`, then discover the project there with \`agentic-proj-docs # ${cycle}\`. Do not switch workspaces.
 

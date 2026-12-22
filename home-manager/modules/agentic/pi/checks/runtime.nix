@@ -163,7 +163,8 @@ let
       },
     });
 
-    const settings = SettingsManager.inMemory({ compaction: { enabled: true, keepRecentTokens: 50, reserveTokens: 1024 } });
+    // Retain enough of the overflowing turn to check its prompt's position on retry.
+    const settings = SettingsManager.inMemory({ compaction: { enabled: true, keepRecentTokens: 220, reserveTokens: 1024 } });
     const { session, extensionsResult } = await createAgentSession({
       modelRuntime: runtime, model: runtime.getModel("project-compaction-fixture", "probe"),
       sessionManager: manager, settingsManager: settings, noTools: "all",
@@ -176,7 +177,7 @@ let
     const checkNote = (request, saved) => {
       assert.equal(request.filter(isNote).length, 1);
       const index = request.findIndex(isNote);
-      assert.ok(request[index - 1].includes(saved.summary) && request[index - 1].endsWith("</summary>"));
+      assert.ok(request.slice(0, index).some(text => text.includes(saved.summary) && text.endsWith("</summary>")));
       assert.ok(request[index].includes("agentic-proj-docs # recovery-" + Date.parse(saved.timestamp)));
     };
 
@@ -190,6 +191,7 @@ let
       assert.equal(work.length, 3);
       await session.prompt(query("After manual compaction"));
       checkNote(work[3], first);
+      assert.deepEqual(work[3].slice(-3), ["Acknowledged", work[3].find(isNote), query("After manual compaction")]);
 
       overflow = true;
       const retryPrompt = query("Overflow probe");
@@ -199,6 +201,8 @@ let
       assert.equal(work.length, 6);
       checkNote(work[4], first);
       checkNote(work[5], second);
+      assert.equal(work[4].findIndex(isNote), work[3].findIndex(isNote));
+      assert.deepEqual(work[5].slice(-2), [work[5].find(isNote), retryPrompt]);
       assert.equal(work[4].filter(text => text === retryPrompt).length, 1);
       const savedPrompts = manager.getEntries().filter(entry =>
         entry.type === "message" && entry.message.role === "user" && messageText(entry.message) === retryPrompt);
