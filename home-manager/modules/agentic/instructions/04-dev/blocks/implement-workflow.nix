@@ -19,8 +19,9 @@
         2. Verify 10/10 understanding, if not already done
            * Skip if we just planned and understanding is already in context
            * Read ALL requirements in project doc
-           * If unclear, ask user to use ${scope.commands."ctx-improve".reference}
-           * Clarify if task contradicts or overlaps
+           * Resolve unclear, contradicting or overlapping points per ${
+             scope.blocks."clarification-procedure".reference
+           }
 
         3. Load tasks from project/phase docs
            * For each task in the plan, set it up for tracking and segment for greater clarity
@@ -45,7 +46,9 @@
              * Before marking task done: verify each AC sub-item passes
            * If a deviation changes scope or a decision ${
              scope.blocks."decision-ownership".reference
-           } gives me, or the work is overcomplicating, STOP and update user; otherwise decide, record it in the phase doc and continue
+           } gives me, stop per ${
+             scope.blocks."delivery-ownership".reference
+           }; otherwise decide, record it in the phase doc and continue
            * If any decisions or discoveries, update project/phase doc
            * Reviewers can be used, but needs to follow ${scope.blocks."reviewer-budget".reference}
            * If an agent is stuck, review the evidence it returned. Resolve the blocker and resume it, or reselect using ${

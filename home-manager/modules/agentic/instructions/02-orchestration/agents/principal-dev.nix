@@ -3,7 +3,7 @@
   nixantic.sources.orchestration.agents."principal-dev" =
     { scope }:
     {
-      description = "Explicit-user-invoked, advisory-only principal engineer for architecture, strategy, design review, or debugging direction; never implements or owns delivery.";
+      description = "Advisory-only principal engineer the lead consults on unresolved or costly-to-undo technical questions: architecture, strategy, design review, or debugging direction; never implements or owns delivery.";
       permission = {
         opencode = {
           task = "deny";

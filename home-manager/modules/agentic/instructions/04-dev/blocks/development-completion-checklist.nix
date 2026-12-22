@@ -22,7 +22,7 @@
         * [ ] No unexpected file deletions
         * [ ] Dependent code is still compiling & testing
         * [ ] Project doc updated, if exists, and in-repo docs ideally sit in the change holding the work
-        * [ ] Full project test suite passes
+        * [ ] Full project test suite passes. A failure that predates the work is diagnosed, shown to predate it and reported, never hidden
       '';
     };
 }

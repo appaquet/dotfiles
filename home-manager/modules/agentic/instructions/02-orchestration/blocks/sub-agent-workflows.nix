@@ -20,12 +20,12 @@
   #   - Exploration: Cross-system investigation.
   #   - Implementation and decisions: Cross-system architecture/implementation and technical decisions within supplied product direction.
   #   - Diagnosis: Systemic failures.
-  #   - Risk and ownership: Own critical/high-blast-radius technical work; return product direction or user-requested advisory review.
+  #   - Risk and ownership: Own critical/high-blast-radius technical work; return product direction.
   # - Principal
-  #   - Exploration: User-requested review only.
+  #   - Exploration: Review requested by the lead or the user only.
   #   - Implementation and decisions: Options, risks, evidence, and recommendations; no execution decisions or ownership.
   #   - Diagnosis: Debugging direction and strategic diagnosis.
-  #   - Risk and ownership: Explicit-user-invoked and advisory-only; parent determines execution.
+  #   - Risk and ownership: Advisory-only, consulted by the lead or the user; parent determines execution.
   nixantic.sources.orchestration.instructions."orchestration" =
     { scope }:
     {

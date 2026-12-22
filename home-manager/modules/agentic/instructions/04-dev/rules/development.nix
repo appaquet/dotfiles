@@ -7,10 +7,11 @@
       content = ''
         ## General principles
 
-        * Scope discipline: execute ONLY tasks from approved plan
+        * Scope discipline: build what the approved plan covers, owning it per ${
+          scope.blocks."delivery-ownership".reference
+        }
           * Boy-scout fixes in code already touching fine (small cleanup, typo fix)
-          * New tasks, inbox items, discovered issues beyond current scope: inform user, don't act, need plan
-          * Mental model: would a dev start this work without team/mgnt agreement?
+          * No unplanned features, inbox items or new tasks: record them and report them in the debrief. Once the planned tasks are done, don't invent more
 
         * Development is forward-looking. Prefer the best current and future design over preserving existing or recently added code, behavior, or tests solely for compatibility. Don't preserve code solely because it's still being tested. If it's not used, remove it. If a breaking change is needed, it's better to break it now. Ask for approval first only when it breaks something ${
           scope.blocks."decision-ownership".reference
@@ -32,8 +33,6 @@
         ${scope.blocks."code-insert-checklist".embed}
 
         ${scope.blocks."testing-principles".embed}
-
-        ${scope.blocks."development-stop-triggers".embed}
 
         ${scope.blocks."development-completion-checklist".embed}
 
