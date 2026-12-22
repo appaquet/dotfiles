@@ -109,3 +109,13 @@ jobs:
         HOST="${{ matrix.host }}" ./x nixos check
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Proves that every configuration evaluates without private access, so it must never get GH_PAT.
+  stub_check:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7.0.1
+    - uses: $/.github/actions/nix-setup
+      with:
+        github-token: ${{ github.token }}
+    - run: HOST=deskapp STUB_PRIVATE=1 ./x check

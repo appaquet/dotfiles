@@ -8,6 +8,15 @@ desktop, and Raspberry Pis).
 
 For setup instructions, see [install docs](./docs/install.md).
 
+## Checking without private access
+
+The `secrets` and `dotblip` inputs are private. This evaluates every configuration with public stubs instead (`HOST` can
+be any machine listed in [`x`](./x)):
+
+```sh
+HOST=deskapp STUB_PRIVATE=1 ./x check
+```
+
 ## Cheat sheets
 
 * [neovim](./docs/cheatsheets/nvim.md)
