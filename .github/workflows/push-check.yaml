@@ -119,3 +119,4 @@ jobs:
       with:
         github-token: ${{ github.token }}
     - run: HOST=deskapp STUB_PRIVATE=1 ./x check
+    - run: nix run --override-input secrets path:./secrets-stub .#pi-stubbed -- --version
