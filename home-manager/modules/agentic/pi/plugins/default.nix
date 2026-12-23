@@ -31,7 +31,7 @@ let
 
     # https://github.com/dbachelder/pi-btw
     {
-      package = "npm:pi-btw@0.10.1";
+      package = "npm:pi-btw@0.11.0";
     }
 
     # https://github.com/tintinweb/pi-subagents
@@ -62,7 +62,7 @@ let
 
     # https://github.com/nicobailon/pi-web-access
     {
-      package = "npm:pi-web-access@0.48.0";
+      package = "npm:pi-web-access@0.49.0";
       files = {
         ".pi/agent/web-search.json".text = builtins.toJSON {
           provider = "exa";
