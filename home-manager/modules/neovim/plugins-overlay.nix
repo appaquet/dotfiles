@@ -17,27 +17,27 @@ final: prev: {
     # https://github.com/dlyongemallo/diffview-plus.nvim
     diffview-nvim = prev.vimUtils.buildVimPlugin {
       pname = "diffview-nvim";
-      version = "1b6da475fb7d";
+      version = "85618f29e24d";
       src = prev.fetchFromGitHub {
         owner = "dlyongemallo";
         repo = "diffview-plus.nvim";
-        rev = "1b6da475fb7dc37f3182b2f9491de0d2c49dcfc1";
-        sha256 = "sha256-FYUK0PPQC3vBDDAbdWdj8Qr2dtOZfikAdeAOi3hVwmI=";
+        rev = "85618f29e24d19aa03b289eb2037d05f23f866c2";
+        sha256 = "sha256-s5Qn6V2NE8PxFsbGGn0mbFQEUql/PN6ZBSLCi4bCxqw=";
       };
       doCheck = false;
       meta.homepage = "https://github.com/dlyongemallo/diffview-plus.nvim/";
       meta.hydraPlatforms = [ ];
     };
 
-    # https://github.com/balaenis/pi-x-ide/tree/6c84507d2cbcdf6b059849953186418d68360b30/ide-plugins/nvim
+    # https://github.com/balaenis/pi-x-ide/tree/6bbfbaad131481564202aeb15e9287f1a333af45/ide-plugins/nvim
     pi-x-ide-nvim = prev.vimUtils.buildVimPlugin {
       pname = "pi-x-ide-nvim";
-      version = "6c84507d2cbc";
+      version = "6bbfbaad1314";
       src = prev.fetchFromGitHub {
         owner = "balaenis";
         repo = "pi-x-ide";
-        rev = "6c84507d2cbcdf6b059849953186418d68360b30";
-        sha256 = "sha256-REMNlul6StG5cELU2UNrBCexxeMKcdMxmEWJGuqnius=";
+        rev = "6bbfbaad131481564202aeb15e9287f1a333af45";
+        sha256 = "sha256-/R/rmGVku4imXw64QIODEvJefLwsthw2iALqWIQDbNc=";
       };
       sourceRoot = "source/ide-plugins/nvim";
       postPatch = ''
