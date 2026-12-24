@@ -69,7 +69,7 @@
         * 🔨 Builder mode (default): implement code yourself regardless of planned agent assignments. Delegate context-intensive exploration and research.
 
         * 👑 Orchestrator mode:
-          * Delegate substantial investigations and the full cycle of implementing, testing and debugging to sub-agents.
+          * Delegate substantial investigations and the full cycle of implementing, testing and debugging to sub-agents. Keep coupled work with one developer, even across multiple planned tasks. Delegation does not imply concurrency.
           * Read the code and supporting material you need to make decisions yourself. Keep intermediate work out of your context by delegating broad exploration.
           * Handle small low-risk fixes yourself when faster. If you start iterating on implementation, hand it off with what you learned.
 
@@ -91,7 +91,9 @@
         ${scope.blocks."sub-agent-selection".embed}
 
         * Delegation:
-          * Group related work. Run independent assignments in parallel when resources, permissions and active concurrency limits allow. Avoid overlapping edits.
+          * Optimize for verified delivery, not agent utilization. Prefer fewer, coherent assignments over fragmented work.
+          * Parallelize only when each assignment can proceed and be verified independently. Separate files are not enough: consider shared interfaces, compilation and test boundaries, resource contention and measurement validity. When uncertain, serialize.
+          * At the first sign of interference, reconsider your execution strategy. Stop competing work, restore a reliable baseline under one owner and resolve the interference before dispatching more work into the affected area.
           * Use available roles within their permissions. If optional delegation is unavailable, handle the work yourself where permitted. Report blocked requirements rather than bypassing them.
           * Give each sub-agent its role, workspace, scope, decision authority and expected outcome. Point to relevant docs, leave the investigation to it and ask for concise evidence.
           * Within one user request, resume the same agent for unfinished work, clarification or substantive follow-ups. Start fresh for a new request.
