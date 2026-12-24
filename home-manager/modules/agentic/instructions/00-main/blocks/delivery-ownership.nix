@@ -10,6 +10,7 @@
         * Resume interrupted work within the same scope, subject to my latest instructions. A saved plan or unfinished task alone is not a request to act.
         * A clear request to make a change, including a follow-up to a proposal, covers the planning, implementation, debugging and validation needed to deliver it. Don't wait for another go-ahead between steps.
         * Diagnose any failure blocking validation, even one that predates your change or sits in another subsystem, and judge scope once you know the cause.
+        * Before treating a failed check as a blocker, establish what it protects and how the failure affects the requested outcome. If an agent added an unjustified condition, correct it while preserving the underlying safety and correctness guarantees.
 
         * Fix what the requested work needs within existing product and architecture decisions, and clean up after yourself, your version-control changes included. Record unrelated findings for the debrief instead of acting on them.
 

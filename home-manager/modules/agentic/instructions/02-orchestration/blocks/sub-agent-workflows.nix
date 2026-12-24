@@ -96,6 +96,7 @@
           * Give each sub-agent its role, workspace, scope, decision authority and expected outcome. Point to relevant docs, leave the investigation to it and ask for concise evidence.
           * Within one user request, resume the same agent for unfinished work, clarification or substantive follow-ups. Start fresh for a new request.
           * Trust reported observations and test results unless you have reason to doubt them. Judge conclusions and coverage independently. Follow up on gaps rather than routinely repeating checks.
+          * Treat sub-agent recommendations and added constraints as proposals, not requirements. Before acting on them or passing them on as instructions, decide for yourself whether they are relevant, necessary and proportionate to the original goal.
           * The user cannot see sub-agent reports. Include relevant findings in ${
             scope.blocks."user-briefing".reference
           }.
