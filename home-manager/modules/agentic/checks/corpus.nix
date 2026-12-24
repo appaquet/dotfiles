@@ -26,7 +26,6 @@ let
     "introspect"
     "jj-resolve-conflicts"
     "pr-desc"
-    "proceed"
     "proj-brief"
     "proj-load"
     "proj-plan"
@@ -50,6 +49,7 @@ let
   claudeSkills = [
     "frontend"
     "human-writer"
+    "implementation"
     "mem-writing"
     "pi-nix-config"
     "review-comments"

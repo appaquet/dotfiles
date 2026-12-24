@@ -15,10 +15,9 @@
 
         XML tags may be used to identify instruction blocks. Follow referenced blocks; do not print their tags unless explicitly requested.
 
-        ${scope.forHarness {
-          pi = "CRITICAL: When encountering a referenced instruction or skill file, read it before acting.";
-          default = "CRITICAL: When encounter file reference (ex: @rules/general.md), if not already loaded, read it right away.";
-        }}
+        When you encounter a file reference (e.g. `@path/to/file.md`), read it immediately unless its contents are already in context. Do not assume the harness expanded it automatically.
+
+        After context loss, reload any missing files and skills required for your current activity. A summary of a prior read does not count.
 
         NEVER bring secret values into the context window: do not read/decrypt secrets files, env credentials, tokens, keys, passwords, npmrc, etc., unless explicitly approved it this session. If done on mistake, notify me.
 

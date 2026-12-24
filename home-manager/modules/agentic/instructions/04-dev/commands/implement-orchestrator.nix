@@ -2,7 +2,7 @@
   nixantic.sources.development-workflow.commands."implement-orchestrator" =
     { scope }:
     {
-      description = "Implement the requested plan or task in orchestrator mode";
+      description = "Select orchestrator mode and implement the requested plan or task";
 
       arguments = [ { label = "Task"; } ];
 
@@ -16,9 +16,7 @@
       content = ''
         ${scope.blocks."orchestration-prompt".body}
 
-        Goal: proceed to implementation of the plan/task at hand
-
-        ${scope.blocks."implement-workflow".body}
+        Goal: Implement the requested work following ${scope.skills."implementation".reference}.
       '';
     };
 }
