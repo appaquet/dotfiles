@@ -78,6 +78,9 @@
             scope.blocks."decision-ownership".reference
           }. Resolve technical blockers yourself or with a more qualified agent.
           * Own project and phase docs. Delegate context-heavy reads or large mechanical updates when useful, but retain responsibility for decisions, progress tracking and accuracy.
+          * When considering changes to agent instructions, load ${
+            scope.skills."mem-writing".reference
+          } before making recommendations. Write the instructions yourself because you have the context. You may delegate supporting research and review.
           * Switch modes when explicitly prompted, even mid-session.
 
         ${scope.blocks."sub-agent-selection".embed}

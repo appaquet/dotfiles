@@ -3,7 +3,7 @@
     kind = "directory";
 
     main = {
-      description = "Guidelines for writing agentic coding instructions: CLAUDE.md/AGENTS.md, command, skill or agent files.";
+      description = "Use when investigating, discussing, proposing, planning, writing or reviewing changes to agent instructions (AGENTS.md, CLAUDE.md, skills, commands, rules and agent definitions). Load before recommending changes, even when implementation has not been requested.";
       content = ''
         # Agentic Instruction Writing
 
@@ -26,7 +26,8 @@
 
         ### Editing and reviewing instructions
 
-        * Before editing, read surrounding instructions, identify the authoritative source and the intended behavioral change, and propose the smallest sufficient edit for approval. If it is unclear what or where to edit, STOP and ask.
+        * The lead writes and applies instruction changes. Wording shapes future behavior, even when the change is fully specified. Never delegate drafting to anyone other than `principal-dev`, who may suggest wording but does not edit files.
+        * Before proposing changes, read surrounding instructions, identify the authoritative source and understand the intended behavioral change. Propose the smallest sufficient edit for approval. If it is unclear what or where to edit, STOP and ask.
         * When learning from a failure, distinguish missing knowledge, misunderstood guidance, a flawed instruction, and a sound instruction the agent missed. Address the cause rather than repeating steps the agent already got right.
         * Before adding warnings, exceptions or recovery steps, look for a simpler approach that avoids the failure.
         * Load similar or surrounding instruction files for patterns. Do reconnaissance to find edit locations before proposing a plan.
