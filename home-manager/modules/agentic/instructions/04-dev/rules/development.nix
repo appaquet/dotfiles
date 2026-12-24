@@ -7,9 +7,9 @@
       content = ''
         ## General principles
 
-        * Scope discipline: build what the approved plan covers, owning it per ${
-          scope.blocks."delivery-ownership".reference
-        }
+        * Scope discipline: deliver the approved outcome within ${
+          scope.blocks."decision-ownership".reference
+        } and ${scope.blocks."delivery-ownership".reference}.
           * Boy-scout fixes in code already touching fine (small cleanup, typo fix)
           * No unplanned features, inbox items or new tasks: record them and report them in the debrief. Once the planned tasks are done, don't invent more
 

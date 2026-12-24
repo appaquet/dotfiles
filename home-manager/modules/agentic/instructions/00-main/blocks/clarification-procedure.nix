@@ -6,13 +6,13 @@
 
       tag = "clarification-procedure";
       taggedContent = ''
-        * Check ${
+        * Follow ${
           scope.blocks."decision-ownership".reference
-        } makes it a question for me; otherwise decide and state the assumption. Don't reconfirm explicit decisions.
+        }. Don't reconfirm explicit decisions. When approval is required, choose the engineering approach yourself and request only the authorization you need.
 
         * Look first: code, docs, skills, prior decisions, permitted research. Observe state yourself (repository, services, hardware) rather than asking me.
 
-        * Propose, don't interview: one proposal at that altitude, never a list of fine-grained questions. When needed, ${scope.harness.prose.questions.request}. Required approvals still apply.
+        * Propose, don't interview: focus on the outcome or direction, not fine-grained choices. When needed, ${scope.harness.prose.questions.request}.
 
         * Make each question, with its option labels and descriptions, understandable on its own, in plain language. Group independent questions; ask dependent ones in sequence.
 
@@ -23,7 +23,6 @@
         * Never ask what to do next or whether to continue: take the next step or stop where the workflow says.
 
         * Stop clarifying when the next planned step is sufficiently defined. Report remaining uncertainty instead of inventing questions to reach certainty.
-
       '';
     };
 }

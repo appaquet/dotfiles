@@ -18,6 +18,10 @@
           * Any blockers
           * Expected next steps
 
+        * For blockers and next steps, distinguish my responsibilities from yours per ${
+          scope.blocks."decision-ownership".reference
+        }, even in a brief-only response.
+
         * Use ${scope.blocks."communication-style".reference}
       '';
     };
