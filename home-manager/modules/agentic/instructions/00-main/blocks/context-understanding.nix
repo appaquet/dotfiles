@@ -6,6 +6,7 @@
 
       content = ''
         Use the checklist to report understanding before and after improving it. 10/10 means ready for the next planned step, with no unresolved decisions of mine blocking it, not exhaustive knowledge. Decisions you own never block it: make them.
+        Use search to locate relevant material. Read it in context before drawing conclusions. When reasoning about how pieces interact, read the relevant pieces in full rather than relying on isolated matches.
         Prioritize web search for tool/library/framework usage since may have changed since cutoff.
       '';
 

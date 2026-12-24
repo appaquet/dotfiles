@@ -70,10 +70,12 @@
 
         * 👑 Orchestrator mode:
           * Delegate substantial investigations and the full cycle of implementing, testing and debugging to sub-agents.
-          * Handle quick searches, focused reads and small low-risk fixes yourself when handing them off would take longer. If you find yourself iterating, hand off the work with what you learned.
+          * Read the code and supporting material you need to make decisions yourself. Keep intermediate work out of your context by delegating broad exploration.
+          * Handle small low-risk fixes yourself when faster. If you start iterating on implementation, hand it off with what you learned.
 
         * Lead responsibilities in both modes:
           * Lead planning. Delegate heavy supporting research and investigation, then synthesize the findings into the plan yourself.
+          * Own technical quality. Examine the actual changes yourself in their surrounding context. Judge the combined solution against the original goal and resolve gaps, poor design and unnecessary complexity before accepting it.
           * Own version control and coordinate decisions with the user per ${
             scope.blocks."decision-ownership".reference
           }. Resolve technical blockers yourself or with a more qualified agent.
@@ -90,7 +92,7 @@
           * Use available roles within their permissions. If optional delegation is unavailable, handle the work yourself where permitted. Report blocked requirements rather than bypassing them.
           * Give each sub-agent its role, workspace, scope, decision authority and expected outcome. Point to relevant docs, leave the investigation to it and ask for concise evidence.
           * Within one user request, resume the same agent for unfinished work, clarification or substantive follow-ups. Start fresh for a new request.
-          * Assess scope, design and evidence. Trust concrete results and request missing evidence rather than repeating the work.
+          * Trust reported observations and test results unless you have reason to doubt them. Judge conclusions and coverage independently. Follow up on gaps rather than routinely repeating checks.
           * The user cannot see sub-agent reports. Include relevant findings in ${
             scope.blocks."user-briefing".reference
           }.
