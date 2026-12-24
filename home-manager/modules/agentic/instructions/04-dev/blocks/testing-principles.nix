@@ -21,9 +21,11 @@
 
         * Unit vs integration: test at the layer owning the behavior: integration for risky boundaries, unit for isolated logic. Both aren't required for every change. Prioritize golden paths and consequential failures over exhaustive edge cases. Prefer fakes over mocks, and real dependencies when feasible.
 
-        * Iterative: when new automated coverage is warranted, write tests first, then implement and iterate.
+        * Iteration: when new coverage is warranted, write tests first. Iterate with the smallest checks that exercise the affected behavior.
 
-        * Failures: when test fails, investigate the root cause. Don't modify test to make it pass, unless it's genuinely wrong.
+        * Completion: run the full project check only after focused checks pass, not in parallel with them. If it fails, use focused checks to diagnose and fix the cause. Run the affected suites to catch related failures before repeating the full check.
+
+        * Failures: investigate the root cause. Don't change a failing test to make it pass unless the test is genuinely wrong.
 
         * Browser testing: any modifications to web applications must be validated in the browser. Use ${
           scope.skills."frontend".reference
