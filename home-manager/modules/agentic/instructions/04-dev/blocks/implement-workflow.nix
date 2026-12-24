@@ -24,7 +24,7 @@
            }
 
         3. Load tasks from project/phase docs
-           * For each task in the plan, set it up for tracking and segment for greater clarity
+           * Select and track the tasks I requested, breaking them down as needed
            * Add validation checks using ${scope.blocks.testing-principles.reference}, grouping related checks. Verification is not a reviewer pass.
            * If user validation needed, task description should be clear about waiting for user input
            * Decide what to delegate using the current mode in ${scope.blocks.sub-agents-workflows.reference}. For delegated tasks, use the agent named in the plan.
@@ -63,8 +63,6 @@
            * Check in-repo docs sit in the owner change from step 4; fix if easy
 
         9. Debrief me, following ${scope.blocks."user-briefing".reference}
-
-        ${scope.blocks."engagement-gate".release}
       '';
     };
 }

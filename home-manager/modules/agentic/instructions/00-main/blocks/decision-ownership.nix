@@ -27,7 +27,7 @@
         * For a small, easily reversed product or architecture decision of mine, take your recommended option, continue and flag the assumed default in the plan or debrief for me to overturn.
         * Ask before acting only when a decision of mine is costly to undo or blocks all remaining work. Present the options, trade-offs and your recommendation.
         * Record consequential decisions, clarification answers and relevant findings with their rationale in project docs when they exist. Mention notable ones in your next briefing.
-        * Safety and approval rules (irreversible actions, secrets, credentials, version control and the engagement gate) always apply.
+        * Safety and version-control rules always apply. Neither a request nor delegation replaces a required approval.
       '';
     };
 }

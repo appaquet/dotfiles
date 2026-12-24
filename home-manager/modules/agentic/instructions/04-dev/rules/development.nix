@@ -7,7 +7,7 @@
       content = ''
         ## General principles
 
-        * Scope discipline: deliver the approved outcome within ${
+        * Scope discipline: deliver the requested outcome within ${
           scope.blocks."decision-ownership".reference
         } and ${scope.blocks."delivery-ownership".reference}.
           * Boy-scout fixes in code already touching fine (small cleanup, typo fix)

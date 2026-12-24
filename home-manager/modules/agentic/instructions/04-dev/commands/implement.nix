@@ -2,7 +2,7 @@
   nixantic.sources.development-workflow.commands."implement" =
     { scope }:
     {
-      description = "Implement tasks from the approved plan";
+      description = "Implement the requested plan or task";
 
       arguments = [ { label = "Task"; } ];
 

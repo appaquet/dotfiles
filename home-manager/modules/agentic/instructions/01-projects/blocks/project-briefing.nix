@@ -3,7 +3,7 @@
     { scope }:
     {
       informationalScope = ''
-        Brief only. Do not solicit input or approval, use question tools, remind AP to engage, create or update project documents or start work. If the docs root or required context is missing, report it and stop without asking or creating anything.
+        Brief only. Do not solicit input or approval, use question tools, create or update project documents or start work. If the docs root or required context is missing, report it and stop without asking or creating anything.
       '';
       content = ''
         For pending decisions, use questions already in context; look up only missing unchecked questions and their context in the project and all phase docs, including phases outside the current/next focus. Do not treat task checkboxes as questions or read unrelated phase content.

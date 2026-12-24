@@ -32,8 +32,6 @@
 
         ${scope.blocks."decision-ownership".embed}
 
-        ${scope.blocks."engagement-gate".content}
-
         ${scope.blocks."delivery-ownership".embed}
 
         ${scope.blocks."clarification-procedure".embed}

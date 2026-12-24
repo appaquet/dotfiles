@@ -2,7 +2,7 @@
   nixantic.sources.development-workflow.commands."implement-orchestrator" =
     { scope }:
     {
-      description = "Implement tasks from the approved plan in orchestrator mode";
+      description = "Implement the requested plan or task in orchestrator mode";
 
       arguments = [ { label = "Task"; } ];
 

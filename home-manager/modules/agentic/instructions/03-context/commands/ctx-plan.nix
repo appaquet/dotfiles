@@ -36,12 +36,12 @@
         4. Research, clarify and plan
            ${scope.blocks."plan-procedure".embed}
 
-        5. Report your understanding using ${scope.blocks.context-understanding.reference}, listing assumed defaults and pending decisions. I review them when I engage; a pending decision I leave unanswered stays pending
+        5. Report your understanding using ${scope.blocks.context-understanding.reference}, listing assumed defaults and pending decisions. Unanswered decisions stay pending.
 
         6. Write plan to docs
            * Using ${scope.skills."project-docs".reference}, use project & phase docs rules and structure
 
-        7. ${scope.blocks."engagement-gate".gate}
+        7. Stop after planning. Do not start implementation.
 
         ${scope.forHarness {
           claude = "NEVER engage the native plan mode `EnterPlanMode`";

@@ -46,7 +46,7 @@
 
         5. Present plan
            * Show prioritized list with research findings, formatted as table
-           * Address each comment following the skill's addressing rules
+           * Describe the proposed fix or objection for each comment. Leave the code and comments unchanged.
 
         6. Update project docs
            * Add fixes to the Tasks section of the best matching phase document, with priorities
@@ -54,7 +54,7 @@
            * Never add review tasks to the main project document
            * Update as user gives further feedback
 
-        7. ${scope.blocks."engagement-gate".gate}
+        7. Stop after recording the plan.
       '';
     };
 }

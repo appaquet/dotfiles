@@ -2,14 +2,14 @@
   nixantic.sources.projects.commands."proj-tidy" =
     { scope }:
     {
-      description = "Validate and fix project doc consistency against standard structure";
+      description = "Check project document consistency and propose corrections";
 
       arguments = [ { label = "Context"; } ];
 
       effort = "xhigh";
 
       content = ''
-        Goal: validate project doc against the standard structure and fix inconsistencies.
+        Goal: check project documents against the standard structure and propose fixes.
 
         ## State
 
@@ -37,13 +37,13 @@
            * Recommend marking them ✅ in the findings; never mark them yourself
 
         6. Triage Inbox items (if section exists)
-           * For each item, propose in the findings: convert to requirement, add as phase task, move to Questions, or discard. Delete it once the triage is approved.
+           * For each item, propose in the findings: convert to requirement, add as phase task, move to Questions, or discard. Removal requires approved triage.
 
         7. Present findings
            * Group issues by category
            * Show current state and proposed fix for each
 
-        8. ${scope.blocks."engagement-gate".gate}
+        8. Stop at the findings. Leave the documents unchanged.
       '';
     };
 }

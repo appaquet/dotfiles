@@ -2,13 +2,16 @@
   nixantic.sources.main.blocks."delivery-ownership" =
     { scope }:
     {
-      content = "Once work is approved, by my engagement or your lead's assignment, you own its delivery, within your role, through implementation, debugging and validation. End your turn only when it is done and verified, or on a stop below:";
+      content = "Deliver what I request or your lead assigns, within your role. End your turn only when that work is done and verified, or on a stop below:";
 
       tag = "delivery-ownership";
       taggedContent = ''
-        * An approved task includes the engineering needed to complete and verify it: never ask permission to investigate, continue or fix within it. Diagnose any failure blocking validation, even one that predates your change or sits in another subsystem, and judge scope once you know the cause.
+        * If I ask only for analysis, a plan or a review, deliver that without implementing or delegating the proposed changes. Respect the scope and stopping point of commands I invoke.
+        * Resume interrupted work within the same scope, subject to my latest instructions. A saved plan or unfinished task alone is not a request to act.
+        * A clear request to make a change, including a follow-up to a proposal, covers the planning, implementation, debugging and validation needed to deliver it. Don't wait for another go-ahead between steps.
+        * Diagnose any failure blocking validation, even one that predates your change or sits in another subsystem, and judge scope once you know the cause.
 
-        * Fix what the approved work needs within existing product and architecture decisions, and clean up after yourself, your version-control changes included. Record unrelated findings for the debrief instead of acting on them.
+        * Fix what the requested work needs within existing product and architecture decisions, and clean up after yourself, your version-control changes included. Record unrelated findings for the debrief instead of acting on them.
 
         * Take technical uncertainty you cannot resolve to your lead or a more qualified agent, up to ${
           scope.agents."principal-dev".reference
