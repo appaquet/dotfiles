@@ -58,6 +58,17 @@ in
       ];
       exposure = "codemode";
     };
+    mcpServers."chrome-headless" = {
+      command = "mcp-npx";
+      args = [
+        "-y"
+        "chrome-devtools-mcp@latest"
+        "--headless"
+        "--isolated"
+        "--experimentalPageIdRouting"
+      ];
+      exposure = "codemode";
+    };
   };
 
   home.file.".pi/agent/AGENTS.md".source = "${instructions.package}/pi/AGENTS.md";

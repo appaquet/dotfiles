@@ -321,6 +321,18 @@ let
         ];
         enabled = true;
       };
+      "chrome-headless" = {
+        type = "local";
+        command = [
+          "mcp-npx"
+          "-y"
+          "chrome-devtools-mcp@latest"
+          "--headless"
+          "--isolated"
+          "--experimentalPageIdRouting"
+        ];
+        enabled = true;
+      };
     };
 
     agent = {
