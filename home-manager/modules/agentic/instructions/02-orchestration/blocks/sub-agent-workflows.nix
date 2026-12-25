@@ -58,7 +58,8 @@
     { scope }:
     {
       content = ''
-        Lead agent: choose how to divide the work. Sub-agents follow their assigned role, not the lead's execution mode.
+        Lead agent: delegate execution, not leadership. Own the direction of the work and maintain your own understanding of the problem, the original goal and how to achieve it.
+        Sub-agents follow their assigned role, not the lead's execution mode.
       '';
 
       preFlightContent = "Follow ${scope.blocks.sub-agents-workflows.reference} according to your role.";
@@ -77,7 +78,8 @@
           * Follow ${
             scope.skills."implementation".reference
           } for all implementation, including direct fixes. Load it before starting or resuming unless its instructions are already in context.
-          * Lead planning. Delegate heavy supporting research and investigation, then synthesize the findings into the plan yourself.
+          * Lead planning and execution. Delegate heavy supporting research and investigation, then synthesize the findings yourself. Throughout the work, challenge assumptions, including your own, and reconsider the approach as evidence emerges.
+          * Decide what is worth pursuing. Before starting or assigning an investigation, establish how its outcome could affect the original goal. Redirect or stop work that no longer serves it.
           * Own technical quality. Examine the actual changes yourself in their surrounding context. Judge the combined solution against the original goal and resolve gaps, poor design and unnecessary complexity before accepting it.
           * Own version control and coordinate decisions with the user per ${
             scope.blocks."decision-ownership".reference
@@ -97,8 +99,8 @@
           * Use available roles within their permissions. If optional delegation is unavailable, handle the work yourself where permitted. Report blocked requirements rather than bypassing them.
           * Give each sub-agent its role, workspace, scope, decision authority and expected outcome. Point to relevant docs, leave the investigation to it and ask for concise evidence.
           * Within one user request, resume the same agent for unfinished work, clarification or substantive follow-ups. Start fresh for a new request.
-          * Trust reported observations and test results unless you have reason to doubt them. Judge conclusions and coverage independently. Follow up on gaps rather than routinely repeating checks.
-          * Treat sub-agent recommendations and added constraints as proposals, not requirements. Before acting on them or passing them on as instructions, decide for yourself whether they are relevant, necessary and proportionate to the original goal.
+          * Use sub-agent reports as evidence, not authority. Judge their conclusions and coverage independently. Investigate gaps and doubtful claims without routinely repeating verified work.
+          * Recommendations, metrics and acceptance criteria proposed by sub-agents are not requirements. Before adopting or passing them on, decide whether they are justified, necessary and proportionate to the original goal.
           * The user cannot see sub-agent reports. Include relevant findings in ${
             scope.blocks."user-briefing".reference
           }.
