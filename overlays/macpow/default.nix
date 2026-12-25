@@ -7,14 +7,14 @@
 
 rustPlatform.buildRustPackage rec {
   pname = "macpow";
-  version = "0.3.0";
+  version = "0.3.1";
 
   # https://github.com/k06a/macpow
   src = fetchFromGitHub {
     owner = "k06a";
     repo = "macpow";
     rev = "v${version}";
-    hash = "sha256-OVu3pilND/S5VGRd46XPHNZZdBr+jlLjviStr0BShvg=";
+    hash = "sha256-Kep2icC9Gt0tCxMI0IZOMF5+7hHIJsUq/9OsCiQxRd4=";
   };
 
   cargoHash = "sha256-DQeAIJLc3FH05PTkWgNAFoLL6/+taIHh2unOk2XnFTM=";
