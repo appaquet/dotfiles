@@ -31,7 +31,7 @@ let
 
     # https://github.com/dbachelder/pi-btw
     {
-      package = "npm:pi-btw@0.11.0";
+      package = "npm:pi-btw@0.11.1";
     }
 
     # https://github.com/tintinweb/pi-subagents
@@ -84,7 +84,7 @@ let
 
     # https://github.com/balaenis/pi-x-ide
     {
-      package = "npm:pi-x-ide@1.20.2";
+      package = "npm:pi-x-ide@1.21.0";
       environment = {
         PI_X_IDE_AUTO_INSTALL.value = "0";
       };
