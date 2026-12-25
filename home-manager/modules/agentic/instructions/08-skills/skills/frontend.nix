@@ -8,7 +8,7 @@
         content = ''
           # Frontend
 
-          Judge UI by how it renders, not by reading code. Every change affecting rendered UI is validated in the browser via the `chrome-headless` MCP server before it is considered done. Use its browser capabilities (navigate, screenshot, snapshot, evaluate JS, console, network, resize); do not rely on fixed tool names
+          Judge UI by how it renders, not by reading code. Every change affecting rendered UI is validated in the browser via the Chrome MCP server before it is considered done. Use its browser capabilities (navigate, screenshot, snapshot, evaluate JS, console, network, resize); do not rely on fixed tool names
 
           ## UI copy
           * Write UI text for the operator's task: needed state, values, useful actions, blocking reasons, and the consequences of irreversible actions.
