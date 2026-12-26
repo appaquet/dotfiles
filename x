@@ -31,13 +31,8 @@ HOSTS=(
 
   sparkbud1:linux
   sparkbud2:linux
-  justmac:darwin
+  justmac:home
 )
-
-ALL_HOSTS=()
-for entry in "${HOSTS[@]}"; do
-  [[ "${entry#*:}" != "linux" ]] && ALL_HOSTS+=("${entry%%:*}")
-done
 
 resolve_host() {
   local host="$1" entry
@@ -73,8 +68,14 @@ prime_sudo() {
   sudo echo >/dev/null
 }
 
+# Only checks use the stubs, so a fake secret can never be built or activated.
 check_eval() {
-  nix eval --raw "${1}"
+  local stubs=()
+  if [[ -n "${STUB_PRIVATE:-}" ]]; then
+    stubs=(--override-input secrets "path:$ROOT/secrets-stub" --override-input dotblip "path:$ROOT/dotblip-stub")
+  fi
+
+  nix eval --raw "${stubs[@]}" "${1}"
 }
 
 local_flake_uses_enclosing_git_snapshot() {
@@ -398,7 +399,8 @@ EOF
 
 # Top-level command handlers
 cmd_check_all() {
-  for host in "${ALL_HOSTS[@]}"; do
+  for entry in "${HOSTS[@]}"; do
+    host="${entry%%:*}"
     resolve_host "$host"
     [[ -n "$HOME_CONFIG" ]] && {
       echo "Checking home ${HOME_CONFIG}"
@@ -546,7 +548,7 @@ Utilities:
   gc           Garbage collect
   optimize     Optimize nix store
 
-Environment: HOST=<name> to target remote machine
+Environment: HOST=<name> to target remote machine, STUB_PRIVATE=1 to check with public stubs of the private inputs
 EOF
   exit 1
 }

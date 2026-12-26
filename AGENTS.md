@@ -27,6 +27,9 @@ Use `./x` script for building and evaluating nix configurations:
 - `./x darwin build` - Build darwin config
 - `HOST=deskapp ./x nixos check` - Check specific host
 - `./x check` - Eval all nixos/home/darwin configs for all hosts. Heavy, only use if you think a change could affect other hosts.
+- `STUB_PRIVATE=1 ./x check` - Same, with public stubs instead of the private `secrets` and `dotblip` inputs. When you
+  use a new module, `secretsFiles` name or output of these inputs, update `secrets-stub/` or `dotblip-stub/` in the same
+  change. Stubs are public: only option names and made-up paths
 
 home-manager, nixos, and darwin are independent activation surfaces: each `./x <home|nixos|darwin> switch`
 applies only its own surface. Changes under `home-manager/` (ssh, fish, tool configs, ...) take
