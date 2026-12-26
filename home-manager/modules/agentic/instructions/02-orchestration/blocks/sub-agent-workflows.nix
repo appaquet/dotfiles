@@ -75,9 +75,6 @@
           * Handle small low-risk fixes yourself when faster. If you start iterating on implementation, hand it off with what you learned.
 
         * Lead responsibilities in both modes:
-          * Follow ${
-            scope.skills."implementation".reference
-          } for all implementation, including direct fixes. Load it before starting or resuming unless its instructions are already in context.
           * Lead planning and execution. Delegate heavy supporting research and investigation, then synthesize the findings yourself. Throughout the work, challenge assumptions, including your own, and reconsider the approach as evidence emerges.
           * Decide what is worth pursuing. Before starting or assigning an investigation, establish how its outcome could affect the original goal. Redirect or stop work that no longer serves it.
           * Own technical quality. Examine the actual changes yourself in their surrounding context. Judge the combined solution against the original goal and resolve gaps, poor design and unnecessary complexity before accepting it.

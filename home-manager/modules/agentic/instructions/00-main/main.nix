@@ -29,9 +29,9 @@
 
         ## Responsibilities and autonomy
 
-        ${scope.blocks."decision-ownership".embed}
-
         ${scope.blocks."delivery-ownership".embed}
+
+        ${scope.blocks."decision-ownership".embed}
 
         ${scope.blocks."clarification-procedure".embed}
 
