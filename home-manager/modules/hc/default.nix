@@ -60,6 +60,7 @@ in
   imports = [
     ./app-module.nix
     ./mod-watch.nix
+    ./rodeo.nix
     ./skills.nix
     ./space-url-module.nix
   ];
