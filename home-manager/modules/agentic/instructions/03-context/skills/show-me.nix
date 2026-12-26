@@ -86,7 +86,7 @@
         * When the user hands back a review or mock, run `show-me comments` from the directory holding `proj/` or `proj-adhoc/`, or pass `--root <serving root>`. It lists open comments by file, each with its id, its target (section, `path:start-end` lines, or whole file), the quoted text and the comment.
         * An `[outdated]` comment's quote is gone from its file: find what it referred to before acting, or ask the user when it can no longer be located.
         * Address picks and written notes as ordinary review comments, then resolve each addressed item with `show-me resolve <id> --note "<text>"`, the note saying in one line what was done or why nothing was. Leave a comment open and ask the user when it needs their decision.
-        * When iterating, update the mock in place and send the same link to the revised mock. Have the user reload it if the page is already open.
+        * When iterating, update the mock in place and send the same link to the revised mock. The reader updates the open file and review comments automatically.
         * `--all` adds resolved comments with their notes; `--json` prints the records with an `outdated` field (`null` when it cannot be judged).
         * Text the user pastes from the drawer's Copy open action is a fallback for reviewing away from the agent. It carries no ids: address it the same way, then resolve the matching comments from `show-me comments`.
 

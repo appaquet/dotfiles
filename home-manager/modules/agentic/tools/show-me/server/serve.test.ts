@@ -52,6 +52,36 @@ async function start(root: string, assetsDirectory: string | null = null, devAss
   };
 }
 
+test("live readers receive invalidations without private names or content", async () => {
+  const root = await makeRoot({ "nested/page.md": "before" });
+  const { get } = await start(root);
+  async function connect() {
+    const response = await get("/_show-me/events", { signal: AbortSignal.timeout(4000) });
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    const stream = response.body!.getReader();
+    const next = async () => new TextDecoder().decode((await stream.read()).value);
+    expect(await next()).toContain("data: sync");
+    return { stream, next };
+  }
+
+  const first = await connect();
+  const second = await connect();
+  await writeFile(path.join(root, "nested/page.md"), "after");
+  for (const reader of [first, second]) expect(await reader.next()).toBe("data: files\n\n");
+
+  await first.stream.cancel();
+  await mkdir(path.join(root, ".show-me.local"));
+  const comments = path.join(root, ".show-me.local/comments.json");
+  await writeFile(comments, "private");
+  expect(await second.next()).toBe("data: comments\n\n");
+  await writeFile(comments + ".tmp", "replacement");
+  await rename(comments + ".tmp", comments);
+  expect(await second.next()).toBe("data: comments\n\n");
+  await writeFile(path.join(root, ".hidden"), "private");
+  await rename(path.join(root, "nested/page.md"), path.join(root, "renamed.md"));
+  expect(await second.next()).toBe("data: files\n\n");
+  // The server cleanup runs with a subscriber still connected.
+});
 function hrefs(html: string): string[] {
   return [...html.matchAll(/<a href="([^"]*)"/g)].map((match) => match[1]);
 }

@@ -73,4 +73,4 @@ flowchart TD
 
 * One diagram is capped around 50,000 characters and 500 edges. Split larger graphs instead of adding configuration.
 * A wide diagram keeps its natural size and scrolls inside its own box; a tall one caps at about 70% of the viewport height. Both stay readable without page-level scrolling.
-* A diagram that fails to parse is replaced by an error message and its own source. Read the reported line, fix the source, and reload; a failed diagram never hides the rest of the document.
+* A diagram that fails to parse is replaced by an error message and its own source. Read the reported line, fix the source and check the updated diagram; a failed diagram never hides the rest of the document.

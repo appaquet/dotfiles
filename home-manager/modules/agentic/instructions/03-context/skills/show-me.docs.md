@@ -22,7 +22,8 @@
 
 * The serving root and its subdirectories are the whole review. Choose the smallest directory that covers the documents; every non-protected file beneath it is reachable without authentication.
 * Hidden and dependency trees such as `.git`, `.env*`, and `node_modules` are excluded, as are `secrets`, `credentials`, and `keys` directories.
-* Refreshing reflects edits and newly added or removed files. There is no manifest to rebuild and no push update.
+* The reader updates the file list, open file and comments when they change on disk. A number beside a file counts its open comments, including outdated ones and mock picks. Files without open comments have no badge.
+* Automatic updates apply to the reader, not a directory index or raw page. Reload after changing only an embedded asset such as a stylesheet.
 
 ### Changed files
 

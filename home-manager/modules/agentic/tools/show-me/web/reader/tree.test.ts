@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { StorageLike } from "../storage.ts";
-import { folderAncestors, loadOpenFolders, saveOpenFolders } from "./tree.ts";
+import { folderAncestors, loadOpenFolders, openCounts, saveOpenFolders } from "./tree.ts";
 
 function fakeStorage(initial: Record<string, string> = {}): StorageLike {
   const data = new Map(Object.entries(initial));
@@ -72,4 +72,14 @@ describe("saveOpenFolders", () => {
     expect(saveOpenFolders("r", new Set(["docs"]), null)).toBe(false);
     expect(saveOpenFolders("r", new Set(["docs"]), throwingStorage())).toBe(false);
   });
+});
+
+test("open counts merge encoded reader paths and artifact notes without dropping outdated picks", () => {
+  const doc = { kind: "doc", path: "a%20b.html" } as const;
+  const artifact = { kind: "artifact", path: "a b.html" } as const;
+  const outdated = { source: artifact, status: "open", outdated: true } as const;
+  expect(openCounts([
+    { source: doc, status: "open" }, outdated, { source: artifact, status: "open" },
+    { source: artifact, status: "resolved" }, { source: { kind: "artifact", path: "a%20b.html" }, status: "open" },
+  ])).toEqual(new Map([["a b.html", 3], ["a%20b.html", 1]]));
 });

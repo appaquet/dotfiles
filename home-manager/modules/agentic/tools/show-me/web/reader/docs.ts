@@ -13,7 +13,8 @@ import { mountDiagrams } from "../diagrams/diagrams.ts";
 import { requireElement } from "../dom.ts";
 import { watchArtifactFrame } from "./frame.ts";
 import { type Panel, clampPanelWidth, loadPanelWidth, savePanelWidth } from "./width.ts";
-import { folderAncestors, loadOpenFolders, saveOpenFolders } from "./tree.ts";
+import { folderAncestors, loadOpenFolders, openCounts, saveOpenFolders } from "./tree.ts";
+import { liveUpdates } from "./live.ts";
 import {
   type Change,
   type ChangePrefs,
@@ -41,7 +42,7 @@ const TEXT_ROW_SELECTOR = ".smd-text-line";
 type Inventory = { root: { id: string; label: string }; paths: string[] };
 
 /** Status, size and type of a file, from its raw response headers. */
-type FileInfo = { status: number; size: number; type: string };
+type FileInfo = { status: number; version: string | null; size: number; type: string };
 
 /**
  * A loaded file and the viewer chosen for it. A failed response carries no
@@ -95,11 +96,14 @@ const RESIZABLE_PANELS: Record<Panel, { element: HTMLElement; cssVar: string; di
   outline: { element: els.main, cssVar: "--smd-outline-width", direction: -1 },
 };
 
+let counts = new Map<string, number>();
+const countLabels = new Map<string, HTMLElement>();
 const reader: {
   root: Inventory["root"];
   paths: string[];
   currentPath: string;
   currentSearch: string;
+  version: string | null;
   token: number;
   abort: AbortController | null;
   feedback: FeedbackController | null;
@@ -115,6 +119,7 @@ const reader: {
   paths: [],
   currentPath: "",
   currentSearch: "",
+  version: null,
   token: 0,
   abort: null,
   feedback: null,
@@ -158,6 +163,13 @@ async function start(): Promise<void> {
     sourceKind: "doc",
     title: "Comments",
     onNavigate: navigateToPlace,
+    onCommentsChange(comments) {
+      const next = openCounts(comments);
+      for (const path of new Set([...counts.keys(), ...next.keys()])) {
+        if (counts.get(path) !== next.get(path)) updateCount(path, next.get(path));
+      }
+      counts = next;
+    },
   });
 
   els.navToggle.addEventListener("click", toggleNavigation);
@@ -187,55 +199,115 @@ async function start(): Promise<void> {
   initPanelResize();
   loadChanges();
   await showDocument(location.pathname + location.search + location.hash, { push: false });
+  connectUpdates();
 }
+
+function connectUpdates() {
+  const events = new EventSource("/_show-me/events");
+  const update = liveUpdates(async (kind) => {
+    if (kind === "comments") {
+      await reader.feedback?.refresh();
+      return;
+    }
+
+    await navigation;
+    const token = reader.token;
+    const url = new URL(location.href);
+    const [inventory, head] = await Promise.all([
+      fetchTree(),
+      fetch(rawHref(url.pathname), { method: "HEAD", cache: "no-store" }).catch(() => null),
+    ]);
+    if (token !== reader.token) return;
+    if (inventory && (inventory.paths.length !== reader.paths.length || inventory.paths.some((p, i) => reader.paths[i] !== p))) {
+      reader.paths = inventory.paths;
+      renderTree(true);
+    }
+
+    const version = head?.headers.get("X-Show-Me-Version");
+    if (head && (head.ok || head.status === 404) && version !== reader.version) {
+      await showDocument(url.href, { push: false, refresh: true });
+    } else {
+      // Quotes in other files may have become outdated.
+      await reader.feedback?.refresh();
+    }
+  });
+  events.onmessage = (event) => void update(event.data);
+}
+
+let navigation: Promise<void> | undefined;
 
 // --- document loading ---
 
-async function showDocument(
-  target: string,
-  { push, onFrameLoad }: { push: boolean; onFrameLoad?: (frame: HTMLIFrameElement) => void },
-): Promise<void> {
-  const url = new URL(target, location.href);
-  const token = (reader.token += 1);
-  reader.abort?.abort();
-  const abort = (reader.abort = new AbortController());
+type ViewOptions = { push: boolean; refresh?: boolean; onFrameLoad?: (frame: HTMLIFrameElement) => void };
 
-  setState("loading", "Loading this file…");
+function showDocument(target: string, options: ViewOptions): Promise<void> {
+  navigation = displayDocument(new URL(target, location.href), options);
+  return navigation;
+}
+
+function resetViewer() {
   clearLinePick();
-  reader.feedback?.setFileSource(null);
   reader.feedback?.setTargets([]);
   els.doc.replaceChildren();
   delete els.doc.dataset.view;
   els.outlineList.replaceChildren();
   els.outline.hidden = true;
   els.outlineToggle.hidden = true;
-  setOutlineOpen(false);
-  const inventoryRequest = fetchTree();
+}
+
+async function displayDocument(url: URL, { push, refresh, onFrameLoad }: ViewOptions): Promise<void> {
+  const token = (reader.token += 1);
+  const abort = new AbortController();
+  if (!refresh) {
+    reader.abort?.abort();
+    reader.abort = abort;
+    resetViewer();
+    reader.feedback?.setFileSource(null);
+    setOutlineOpen(false);
+    setState("loading", "Loading this file…");
+  }
+  const inventoryRequest = refresh ? null : fetchTree();
 
   let content: LoadedFile;
   try {
     content = await loadFile(url, abort.signal);
   } catch (error) {
-    if (token !== reader.token || isAbortError(error)) return;
+    if (refresh || token !== reader.token || isAbortError(error)) return;
     setState("error", "This file could not be loaded. Reload to try again.");
     return;
   }
   if (token !== reader.token) return;
-  if (content.status === 404) {
-    setState("missing", "This file does not exist.");
-    return;
-  }
-  if (content.status !== 200) {
-    setState("error", "This file could not be loaded. Reload to try again.");
-    return;
-  }
-
   const inventory = await inventoryRequest;
+  if (token !== reader.token) return;
   if (inventory) {
     reader.root = inventory.root;
     reader.paths = inventory.paths;
   }
-  if (token !== reader.token) return;
+
+  if (refresh && content.status !== 200 && content.status !== 404) return;
+  const scroll = refresh ? { x: window.scrollX, y: window.scrollY, left: els.doc.querySelector(".smd-text")?.scrollLeft ?? 0 } : null;
+  if (refresh && content.view === "html") {
+    const previous = els.doc.querySelector("iframe")?.contentDocument;
+    if (previous) {
+      const slide = previous.querySelector("#slides > section:not([hidden])");
+      url.hash = slide?.id || previous.location.hash;
+      const x = previous.defaultView?.scrollX ?? 0;
+      const y = previous.defaultView?.scrollY ?? 0;
+      onFrameLoad = (frame) => frame.contentDocument?.defaultView?.scrollTo(x, y);
+    }
+  }
+
+  if (refresh) {
+    reader.abort?.abort();
+    reader.abort = abort;
+    resetViewer();
+  }
+  reader.version = content.version;
+  if (content.status !== 200) {
+    const missing = content.status === 404;
+    setState(missing ? "missing" : "error", missing ? "This file does not exist." : "This file could not be loaded. Reload to try again.");
+    return;
+  }
   reader.currentPath = url.pathname.replace(/^\/+/, "");
   reader.currentSearch = url.search;
   els.path.textContent = url.pathname;
@@ -261,10 +333,16 @@ async function showDocument(
     highlightCodeBlocks(abort.signal);
   }
 
-  renderTree();
-  if (push) history.pushState({}, "", url.pathname + url.search + url.hash);
-  scrollToFragment(url.hash);
-  closeNavigation();
+  if (scroll) {
+    window.scrollTo(scroll.x, scroll.y);
+    const text = els.doc.querySelector(".smd-text");
+    if (text) text.scrollLeft = scroll.left;
+  } else {
+    renderTree();
+    if (push) history.pushState({}, "", url.pathname + url.search + url.hash);
+    scrollToFragment(url.hash);
+    closeNavigation();
+  }
 }
 
 /**
@@ -284,6 +362,7 @@ async function loadFile(url: URL, signal: AbortSignal): Promise<LoadedFile> {
   });
   const info: FileInfo = {
     status: response.status,
+    version: response.headers.get("X-Show-Me-Version"),
     size: Number(response.headers.get("content-length") ?? Number.NaN),
     type: response.headers.get("content-type") ?? "",
   };
@@ -644,7 +723,16 @@ function renderInfo(content: FileInfo, url: URL): HTMLDivElement {
 
 // --- file tree ---
 
-function renderTree(): void {
+function updateCount(path: string, count: number | undefined): void {
+  const label = countLabels.get(path);
+  if (!label) return;
+  label.hidden = !count;
+  label.textContent = count ? String(count) : "";
+  label.title = count ? `${count} open comment${count === 1 ? "" : "s"}` : "";
+  label.setAttribute("aria-label", label.title);
+}
+
+function renderTree(preserveFolders = false): void {
   const { files } = reader.changes;
   const changed = changesByPath(files);
   const filtered = isFiltering();
@@ -666,8 +754,9 @@ function renderTree(): void {
     node.files.push({ name: parts[parts.length - 1], path: documentPath });
   }
 
-  syncOpenFolders();
+  if (!preserveFolders) syncOpenFolders();
   els.tree.replaceChildren();
+  countLabels.clear();
   if (paths.length === 0) {
     const empty = document.createElement("p");
     empty.className = "smd-nav-empty";
@@ -721,6 +810,14 @@ function renderTreeLevel(node: TreeNode, prefix: string, view: TreeView): HTMLUL
     name.className = "smd-file-name";
     name.textContent = file.name;
     link.append(marker, name);
+    if (!removed) {
+      const badge = document.createElement("span");
+      badge.className = "smd-open-count";
+      badge.setAttribute("role", "img");
+      countLabels.set(file.path, badge);
+      updateCount(file.path, counts.get(file.path));
+      link.append(badge);
+    }
     if (change) {
       const { letter } = statusMark(change.status);
       const mark = document.createElement("span");
@@ -732,7 +829,7 @@ function renderTreeLevel(node: TreeNode, prefix: string, view: TreeView): HTMLUL
       link.title = changeLabel(change);
       link.append(mark);
     }
-    if (file.path === reader.currentPath) link.setAttribute("aria-current", "page");
+    if (!removed && (link as HTMLAnchorElement).pathname === "/" + reader.currentPath) link.setAttribute("aria-current", "page");
     item.append(link);
     list.append(item);
   }

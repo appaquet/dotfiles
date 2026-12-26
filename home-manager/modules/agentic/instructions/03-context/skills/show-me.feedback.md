@@ -78,6 +78,6 @@ The controller exposes `registerTarget`, `unregisterTarget`, `setTargets`, `getC
 
 ### Comment handoff
 
-* The reader can show Current file or All files. A bare artifact's drawer is scoped to that artifact. Both group comments as open, outdated and resolved.
+* The reader can show Current file or All files. A bare artifact's drawer is scoped to that artifact. Both group comments as open, outdated and resolved. Reopen a bare page's drawer to pick up comments changed elsewhere.
 * Copy open writes the open comments as grouped plain text, a fallback for handing a review to an agent that cannot reach the serving root. When the clipboard is unavailable, the component shows the same text in a selectable box. Leave that fallback in place.
 * `isPersistent()` returns `false` while the user has typed text that is not saved yet. Warn the user before an in-page navigation when it returns `false`.

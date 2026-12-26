@@ -49,6 +49,7 @@ export type FeedbackOptions = {
   /** Root-relative path an artifact's comments are stored under; defaults to the page path. */
   artifact?: string;
   onCountChange?: ((count: number) => void) | null;
+  onCommentsChange?: (comments: readonly ReviewComment[]) => void;
   onNavigate?: ((place: FeedbackPlace) => void) | null;
   backend?: CommentBackend;
   container?: Element;
@@ -711,7 +712,9 @@ function createFeedback(options: FeedbackOptions) {
     saving = true;
     els.save.disabled = true;
     try {
-      comments.push(await backend.create({ ...draft, body: text }));
+      const created = await backend.create({ ...draft, body: text });
+      // A live list may have received the new record before the POST reply.
+      if (!comments.some(({ id }) => id === created.id)) comments.push(created);
       commentRevision++;
     } catch (error) {
       // The popover keeps the text, so Save retries it.
@@ -815,6 +818,7 @@ function createFeedback(options: FeedbackOptions) {
   // --- drawer actions ---
 
   function startEditing(commentId: string) {
+    if (itemForm) return showStatus("Finish or dismiss your current draft first.");
     const comment = comments.find((entry) => entry.id === commentId);
     if (!comment) return;
     itemForm = { kind: "edit", id: commentId, text: comment.body };
@@ -823,6 +827,7 @@ function createFeedback(options: FeedbackOptions) {
   }
 
   function startResolving(commentId: string) {
+    if (itemForm) return showStatus("Finish or dismiss your current draft first.");
     itemForm = { kind: "resolve", id: commentId, text: "" };
     renderFeedback();
     els.list.querySelector<HTMLInputElement>(".smfb-item-note")?.focus();
@@ -983,9 +988,9 @@ function createFeedback(options: FeedbackOptions) {
 
   function renderFeedback() {
     renderChoices();
-    // A form whose comment is gone (deleted, or removed by a refresh) has nothing left to save.
-    if (itemForm && !comments.some((comment) => comment.id === itemForm?.id)) itemForm = null;
-    const formFocused = document.activeElement?.closest?.(".smfb-item-edit, .smfb-item-note") ?? null;
+    const formFocused = document.activeElement?.closest<HTMLInputElement | HTMLTextAreaElement>(".smfb-item-edit, .smfb-item-note, .smfb-recovery");
+    const selection = formFocused && [formFocused.selectionStart, formFocused.selectionEnd, formFocused.selectionDirection] as const;
+    const scroll = els.list.scrollTop;
     const visible = visibleComments();
     const groups = groupComments(visible, outdatedIds());
     const openCount = groups.open.length + groups.outdated.length;
@@ -1017,9 +1022,27 @@ function createFeedback(options: FeedbackOptions) {
     }
     if (groups.resolved.length > 0) els.list.append(renderResolved(groups.resolved, resolvedOpen, itemForm));
 
-    // Rebuilding the list replaced the focused form; the new one takes the focus back.
-    if (formFocused) focusEnd(els.list.querySelector<HTMLInputElement | HTMLTextAreaElement>(".smfb-item-edit, .smfb-item-note"));
+    // A deletion or resolution in another tab must not throw away an unfinished draft.
+    if (itemForm && !comments.some((comment) => comment.id === itemForm?.id && comment.status === "open")) {
+      const recovery = document.createElement("textarea");
+      recovery.className = "smfb-input smfb-recovery";
+      recovery.setAttribute("aria-label", "Unsent draft");
+      recovery.readOnly = true;
+      recovery.value = itemForm.text;
+      els.list.prepend(
+        paragraph("smfb-empty", "This comment is no longer open. Copy your draft before dismissing it."),
+        recovery,
+        renderActions([["cancelform", "Dismiss"]]),
+      );
+    }
+    if (selection) {
+      const field = els.list.querySelector<HTMLInputElement | HTMLTextAreaElement>(".smfb-item-edit, .smfb-item-note, .smfb-recovery");
+      field?.focus({ preventScroll: true });
+      field?.setSelectionRange(selection[0], selection[1], selection[2] ?? undefined);
+    }
+    els.list.scrollTop = scroll;
     if (onCountChange) onCountChange(badgeCount);
+    options.onCommentsChange?.(comments);
     if (frameContent?.onCountChange) {
       const path = frameContent.artifactPath;
       frameContent.onCountChange(comments.filter(({ source, status }) => source.kind === "artifact" && source.path === path && status === "open").length);
@@ -1293,7 +1316,7 @@ function renderItem(comment: ReviewComment, form: ItemForm | null): HTMLElement 
     item.append(quote);
   }
 
-  if (form?.kind === "edit" && form.id === comment.id) {
+  if (comment.status === "open" && form?.kind === "edit" && form.id === comment.id) {
     const editor = document.createElement("textarea");
     editor.className = "smfb-input smfb-item-edit";
     editor.id = `smfb-edit-${comment.id}`;

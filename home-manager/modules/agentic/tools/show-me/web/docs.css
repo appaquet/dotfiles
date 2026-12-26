@@ -287,6 +287,26 @@ body:has(.smfb-drawer.smfb-open) :is(.smd-outline-frame, .smd-outlinetoggle) {
   font-size: 0.64rem;
 }
 
+.smd-documents {
+  margin: 0 0.5rem 0.4rem;
+  font-size: 0.8rem;
+  color: var(--smd-muted);
+}
+
+.smd-open-count {
+  flex: none;
+  margin-left: auto;
+  padding: 0 0.4rem;
+  border-radius: 1rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  background: rgba(45, 212, 191, 0.12);
+  color: var(--smd-accent);
+}
+
+.smd-open-count:not([hidden]) + .smd-status {
+  margin-left: 0;
+}
 .smd-file-name {
   min-width: 0;
   overflow: hidden;

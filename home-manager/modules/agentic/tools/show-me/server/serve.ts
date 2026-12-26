@@ -23,6 +23,7 @@ import {
   updateComment,
 } from "./store.ts";
 import { judgeComments } from "./judge.ts";
+import { reviewEvents } from "./events.ts";
 import { COMMENT_DIRECTORY, COMMENT_FILE_NAME, COMMENT_FILE_VERSION, type JudgedComment, type NewReviewComment, type ReviewComment } from "../shared/comments.ts";
 
 const RESERVED_SEGMENT = "_show-me";
@@ -110,13 +111,27 @@ export async function createShowMeServer(options: ServerOptions): Promise<ShowMe
     devAssets: options.devAssets ?? false,
   });
 
+  const events = reviewEvents(root, isDeniedSegment);
   const server = Bun.serve({
     hostname: options.hostname ?? "0.0.0.0",
     port: options.port ?? 0,
-    fetch: handleRequest,
+    fetch(request, server) {
+      if (request.method === "GET" && new URL(request.url).pathname === "/_show-me/events") {
+        server.timeout(request, 0);
+        return events.connect();
+      }
+      return handleRequest(request);
+    },
   });
 
-  return { server, port: server.port ?? 0, stop: () => server.stop(true) };
+  return {
+    server,
+    port: server.port ?? 0,
+    stop() {
+      events.stop();
+      return server.stop(true);
+    },
+  };
 }
 
 // --- routes ---
@@ -258,8 +273,9 @@ async function handleSource(
   }
 
   // Markdown is served as plain text so a raw view shows the source instead of a download.
-  if (isMarkdown(resolved.absolute)) return fileResponse(resolved.absolute, "text/plain; charset=utf-8");
-  return fileResponse(resolved.absolute);
+  const response = fileResponse(resolved.absolute, isMarkdown(resolved.absolute) ? "text/plain; charset=utf-8" : undefined);
+  response.headers.set("X-Show-Me-Version", resolved.version);
+  return response;
 }
 
 /**
@@ -298,7 +314,7 @@ async function findAsset(assetsDirectory: string | null, name: string): Promise<
 // --- access policy ---
 
 type Resolution =
-  | { kind: "ok"; absolute: string; relative: string; isDirectory: boolean }
+  | { kind: "ok"; absolute: string; relative: string; isDirectory: boolean; version: string }
   | { kind: "error"; status: number; message: string };
 
 /**
@@ -345,6 +361,7 @@ async function resolveSource(root: string, decoded: string): Promise<Resolution>
     absolute: candidate,
     relative: normalized === "." ? "" : normalized,
     isDirectory: stats.isDirectory(),
+    version: `${stats.mtimeMs}-${stats.ctimeMs}-${stats.size}`,
   };
 }
 

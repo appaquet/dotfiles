@@ -346,8 +346,22 @@ pkgs.runCommand "show-me-serve-check"
 
       process_is_running 'server/serve.ts' || fail "The running server was not visible to the process check."
 
+      curl --max-time 10 -fsSN "$base/_show-me/events" >"$TMPDIR/events" 2>"$TMPDIR/events.err" &
+      local stream_pid=$!
+      for _ in $(seq 1 50); do
+        grep -q '^data: sync' "$TMPDIR/events" && break
+        sleep 0.1
+      done
+      grep -q '^data: sync' "$TMPDIR/events" || fail "The reader event stream did not connect."
       kill -TERM "$tool_pid"
       wait "$tool_pid" 2>/dev/null || true
+      local stream_status=0
+      wait "$stream_pid" || stream_status=$?
+      # A terminated HTTP/1.1 chunked stream can end without its final chunk (curl 18).
+      case "$stream_status" in
+        0|18) ;;
+        *) fail "Unexpected reader stream exit $stream_status after shutdown: $(cat "$TMPDIR/events.err")" ;;
+      esac
 
       if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
         echo "Port $port is still listening after termination." >&2

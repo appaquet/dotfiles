@@ -7,6 +7,19 @@
  */
 
 import type { StorageLike } from "../storage.ts";
+import type { ReviewComment } from "../../shared/comments.ts";
+import { pagePath } from "../comments/feedback.ts";
+
+/** Reader paths are URL-encoded; artifact identities already use file names. */
+export function openCounts(comments: readonly Pick<ReviewComment, "source" | "status">[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const { source, status } of comments) {
+    if (status !== "open") continue;
+    const path = source.kind === "doc" ? pagePath(source.path) : source.path;
+    counts.set(path, (counts.get(path) ?? 0) + 1);
+  }
+  return counts;
+}
 
 const STORAGE_PREFIX = "show-me:open-folders:";
 
