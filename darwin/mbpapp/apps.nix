@@ -27,9 +27,6 @@
         name = "firefox";
       }
       {
-        name = "bartender";
-      }
-      {
         name = "steermouse";
       }
       {

@@ -17,7 +17,7 @@ rustPlatform.buildRustPackage rec {
     hash = "sha256-Kep2icC9Gt0tCxMI0IZOMF5+7hHIJsUq/9OsCiQxRd4=";
   };
 
-  cargoHash = "sha256-DQeAIJLc3FH05PTkWgNAFoLL6/+taIHh2unOk2XnFTM=";
+  cargoHash = "sha256-R7ZKpw87HNJMrScovGP0hRF+6mSIphnxCWQYCEgZLvI=";
 
   buildInputs = [
     apple-sdk
