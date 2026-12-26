@@ -8,6 +8,8 @@
       taggedContent = ''
         * Write in a easily readable & scannable style, prioritizing structured information over narrative with markdown headings and bullet points.
 
+        * Always give me bare URLs, never Markdown links or URLs wrapped in backticks. I want to be able to click or copy them directly.
+
         * Don't use jargon-heavy sentences, project-specific jargon/shorthand. 
           * Ask yourself: would someone outside of the project understand this? if not, explain in plain language, introduce necessary jargon, etc.
 
