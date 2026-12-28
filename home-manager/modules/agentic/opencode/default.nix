@@ -317,20 +317,12 @@ let
           "-y"
           "chrome-devtools-mcp@latest"
           "--browser-url=http://127.0.0.1:9222"
-          "--experimentalPageIdRouting"
         ];
         enabled = true;
       };
       "chrome-headless" = {
         type = "local";
-        command = [
-          "mcp-npx"
-          "-y"
-          "chrome-devtools-mcp@latest"
-          "--headless"
-          "--isolated"
-          "--experimentalPageIdRouting"
-        ];
+        command = [ "mcp-chrome-headless" ];
         enabled = true;
       };
     };

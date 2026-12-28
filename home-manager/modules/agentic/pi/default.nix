@@ -54,19 +54,12 @@ in
         "-y"
         "chrome-devtools-mcp@latest"
         "--browser-url=http://127.0.0.1:9222"
-        "--experimentalPageIdRouting"
       ];
       exposure = "codemode";
     };
     mcpServers."chrome-headless" = {
-      command = "mcp-npx";
-      args = [
-        "-y"
-        "chrome-devtools-mcp@latest"
-        "--headless"
-        "--isolated"
-        "--experimentalPageIdRouting"
-      ];
+      command = "mcp-chrome-headless";
+      args = [ ];
       exposure = "codemode";
     };
   };
@@ -91,7 +84,11 @@ in
       "$HOME/.pi"
       "$HOME/.local/share/pi"
       "$HOME/.config/pi-hashline-edit-pro"
-    ];
+    ]
+    ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
+      "$HOME/Library/Application Support/chrome-devtools-mcp"
+    ]
+    ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ "$HOME/.local/share/chrome-devtools-mcp" ];
 
     filesystem.read_file = [
       "$HOME/.config/sops-nix/secrets/pi_exa_api_key"
