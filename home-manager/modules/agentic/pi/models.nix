@@ -191,7 +191,7 @@ in
             thinking = "high";
           };
           "scoped/principal" = {
-            model = "anthropic/claude-fable-5-1";
+            model = "anthropic/claude-fable-5-2";
             thinking = "high";
           };
           "scoped/reviewer" = {

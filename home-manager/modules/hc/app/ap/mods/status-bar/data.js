@@ -187,7 +187,7 @@ export async function limits() {
   const dir = `${dataDir()}/sessions`;
   let names = [];
   try {
-    names = (await fs.readdir(dir)).filter((n) => n.endsWith(".json"));
+    names = (await fs.readdir(dir)).map((n) => (typeof n === "string" ? n : n?.name)).filter((n) => typeof n === "string" && n.endsWith(".json"));
   } catch {
     return { windows: {}, sessions: new Map(), reports: 0 };
   }
@@ -195,10 +195,21 @@ export async function limits() {
   const sessions = new Map();
   // Oldest first, so on an equal reset time the newest payload wins: a limit reset early keeps its reset time.
   const mtimes = new Map();
-  for (const name of names) mtimes.set(name, (await fs.stat(`${dir}/${name}`).catch(() => null))?.mtimeMs ?? 0);
+  for (const name of names) {
+    try {
+      mtimes.set(name, (await fs.stat(`${dir}/${name}`))?.mtimeMs ?? 0);
+    } catch {
+      mtimes.set(name, 0);
+    }
+  }
   names.sort((a, b) => mtimes.get(a) - mtimes.get(b));
   for (const name of names) {
-    const p = parse(await readTextFile(`${dir}/${name}`).catch(() => null));
+    let p = null;
+    try {
+      p = parse(await readTextFile(`${dir}/${name}`));
+    } catch {
+      continue;
+    }
     if (!p) continue;
     sessions.set(p.session_id ?? name.slice(0, -5), { transcript: p.transcript_path ?? null, model: p.model?.display_name ?? null });
     const scope = scopeOf(p);
