@@ -19,9 +19,9 @@
 
           ### Checkpoint
 
-          Write a brief one- or two-paragraph resumption summary. Reference the current and next phases when applicable, the tasks just worked on, and the next step when decided or obvious. Except for corrections and deferred decisions, preserve it until ${
-            scope.commands."proj-save".reference
-          } replaces it at the next save. Keep it short and focused on now and next; phases retain history.
+          Write a brief one- or two-paragraph resumption summary. Include current and next phases when applicable, recent tasks and the next step when known. Keep it current per ${
+            scope.blocks."project-doc-updates".reference
+          } and replace it when ${scope.commands."proj-save".reference} runs. Keep history in the phases.
 
           ### Inbox (optional)
 

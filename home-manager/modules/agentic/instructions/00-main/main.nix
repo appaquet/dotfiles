@@ -35,6 +35,8 @@
 
         ${scope.blocks."clarification-procedure".embed}
 
+        ${scope.blocks."project-doc-updates".embed}
+
         ## Communication
 
         ${scope.blocks."communication-style".embed}

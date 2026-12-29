@@ -23,9 +23,9 @@
           * Use user-supplied project and phase names; otherwise, choose concise, descriptive names from the goal and current version control context without asking for naming approval. Preserve existing project and phase names.
           * Use the active project link (`proj` or `proj-adhoc`) reported by project state; permissions may allow only that location. Reach every project file through that link, never through a dated folder path.
           * When I correct your understanding or defer a decision, reconcile affected requirements, tasks, blockers and the checkpoint. Record what changed, what can proceed and when to revisit the decision. Preserve history without leaving superseded guidance active.
-          * Outside multi-question interviews, update documents continuously during planning, development, review, and other work: on task completion, when ${
+          * Follow ${scope.blocks."project-doc-updates".reference} throughout the work and when ${
             scope.commands."proj-save".reference
-          } runs, and when significant information, uncertainties, decisions, insights, or outcomes arise.
+          } runs.
           * During a multi-question interview, accumulate related questions, answers, decisions, uncertainties, and investigation outcomes in working context. Update the affected project and phase sections together at meaningful checkpoints: when a coherent topic or design branch resolves; before changing topic or phase, delegation, an approval, a planned stop, or a known context-loss boundary; and when the interview ends.
           * Do not update documents merely because an interview answer arrived. A checkpoint can follow one answer when it resolves a key branch. At an interruption checkpoint, persist unresolved questions and the next step. Skip the update when nothing accumulated. This does not change the timing of one-off decisions, explicit saves, task completion, implementation investigations, or SR&ED records.
           * If new work is unrelated to the existing phase documents, decide whether it gets its own phase document and report the choice.

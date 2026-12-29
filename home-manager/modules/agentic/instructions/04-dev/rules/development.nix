@@ -19,8 +19,9 @@
 
         * TODO-driven: iterate through TODOs/stubs using ${scope.blocks.testing-principles.reference}.
 
-        * Follow a SR&ED methodology: persist new uncertainties, hypothesis, decisions, insights,
-          failed approaches to phase doc
+        * Record experiments and outcomes in the phase doc (SR&ED) per ${
+          scope.blocks."project-doc-updates".reference
+        }.
 
         * Leave existing TODO/FIXME/REVIEW comments intact, unless current work address them. To address REVIEW comments, load ${
           scope.skills."review-comments".reference

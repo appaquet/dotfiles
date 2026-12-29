@@ -12,7 +12,7 @@
       taggedContent = ''
         * ${scope.blocks."task-management".preFlightContent}
         * ${scope.blocks."sub-agents-workflows".preFlightContent}
-        * ${scope.blocks."project-doc-recall".preFlightContent}
+        * Follow ${scope.blocks."project-doc-updates".reference}.
       '';
 
       # Injected in each command
@@ -20,9 +20,7 @@
         Before proceeding with any instructions above, you NEED to follow <pre-flight> instructions. 
         * Track the work as you go, using task tools where appropriate
         * Follow sub-agents workflows
-        * Use & maintain freshness/accuracy of project/phase docs. Use ${
-          scope.skills."project-docs".reference
-        }.
+        * Follow ${scope.blocks."project-doc-updates".reference} within this workflow's scope.
       '';
       injectReferenceIntoCommands = true;
     };

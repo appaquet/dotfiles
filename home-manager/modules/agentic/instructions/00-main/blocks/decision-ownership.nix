@@ -28,7 +28,9 @@
         * Leave consequential decisions of mine pending. Follow ${
           scope.blocks."delivery-ownership".reference
         } for when to involve me. Present the options, trade-offs and your recommendation.
-        * Record consequential decisions, clarification answers and relevant findings with their rationale in project docs when they exist. Mention notable ones in your next briefing.
+        * Record decisions and findings with their rationale per ${
+          scope.blocks."project-doc-updates".reference
+        }. Mention notable ones in your next briefing.
         * Safety and version-control rules always apply. Neither a request nor delegation replaces a required approval. Never infer approval from silence, deferral or the need to progress.
       '';
     };

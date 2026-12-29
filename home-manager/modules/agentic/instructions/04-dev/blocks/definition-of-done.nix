@@ -17,7 +17,9 @@
         * [ ] Full project test suite passes and dependent code still compiles. The one exception is a failure that predates the work: diagnose it and report it with the evidence
         * [ ] Changes diff examined: no temporary debug files/code, no unexpected file deletions
         * [ ] Code follows ${scope.blocks."code-style".reference}
-        * [ ] Project doc updated, if exists, and in-repo docs ideally sit in the change holding the work
+        * [ ] Existing docs current per ${
+          scope.blocks."project-doc-updates".reference
+        }, in-repo docs preferably in the change holding the work
       '';
     };
 }

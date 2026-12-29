@@ -46,7 +46,7 @@
              })
 
           5. Implement tasks
-             * Update documentation if existing:
+             * Update existing project and phase docs per ${scope.blocks."project-doc-updates".reference}:
                * Mark phase doc task `[~]` when starting, `[x]` when done
                  Follow the task format, including its timing annotation. Done = all ACs verified passing
                * Add new tasks discovered to phase doc
@@ -55,7 +55,6 @@
              * Handle deviations per ${scope.blocks."decision-ownership".reference} and ${
                scope.blocks."delivery-ownership".reference
              }. Record their impact in the phase doc, adjust the plan within scope and continue unaffected work.
-             * If any decisions or discoveries, update project/phase doc
              * Reviewers can be used, but needs to follow ${scope.blocks."reviewer-budget".reference}
              * If an agent is stuck, review the evidence it returned. Resolve the blocker and resume it, or reselect using ${
                scope.blocks."sub-agent-selection".reference
