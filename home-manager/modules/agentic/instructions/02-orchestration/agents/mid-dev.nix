@@ -22,7 +22,7 @@
           effort = "medium";
         };
         opencode = {
-          model = "openai/gpt-5.6-luna";
+          model = "openai/gpt-6.2-sol";
           effort = "high";
         };
         pi = {

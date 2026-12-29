@@ -6,6 +6,10 @@
     pi = {
       model = "scoped/reviewer";
     };
+    opencode = {
+      model = "openai/gpt-6.3-astra";
+      effort = "medium";
+    };
     claude = {
       model = "fable";
       effort = "low";

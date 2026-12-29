@@ -117,16 +117,16 @@ in
             thinking = "high";
           };
           "scoped/senior" = {
-            model = "openai/gpt-6.2-sol";
-            thinking = "xhigh";
-          };
-          "scoped/staff" = {
             model = "openai/gpt-6.3-astra";
             thinking = "medium";
           };
-          "scoped/principal" = {
+          "scoped/staff" = {
             model = "openai/gpt-6.3-astra";
             thinking = "high";
+          };
+          "scoped/principal" = {
+            model = "openai/gpt-6.3-astra";
+            thinking = "xhigh";
           };
           "scoped/reviewer" = {
             model = "openai/gpt-6.3-astra";
@@ -170,7 +170,7 @@ in
 
       claude = {
         main = {
-          model = "anthropic/claude-opus-5-5";
+          model = "anthropic/claude-opus-5-6";
           thinking = "medium";
         };
         remap = {
@@ -179,15 +179,15 @@ in
             thinking = "medium";
           };
           "scoped/mid" = {
-            model = "anthropic/claude-sonnet-5-5";
+            model = "anthropic/claude-sonnet-5-6";
             thinking = "medium";
           };
           "scoped/senior" = {
-            model = "anthropic/claude-opus-5-5";
+            model = "anthropic/claude-opus-5-6";
             thinking = "medium";
           };
           "scoped/staff" = {
-            model = "anthropic/claude-opus-5-5";
+            model = "anthropic/claude-opus-5-6";
             thinking = "high";
           };
           "scoped/principal" = {
@@ -195,7 +195,7 @@ in
             thinking = "high";
           };
           "scoped/reviewer" = {
-            model = "anthropic/claude-opus-5-5";
+            model = "anthropic/claude-opus-5-6";
             thinking = "high";
           };
         };

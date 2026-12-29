@@ -23,7 +23,7 @@
         };
 
         opencode = {
-          model = "openai/gpt-5.6-sol";
+          model = "openai/gpt-6.3-astra";
           effort = "xhigh";
         };
 

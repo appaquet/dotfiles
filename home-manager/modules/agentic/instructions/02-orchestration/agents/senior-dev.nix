@@ -22,8 +22,8 @@
           effort = "medium";
         };
         opencode = {
-          model = "openai/gpt-5.6-terra";
-          effort = "high";
+          model = "openai/gpt-6.3-astra";
+          effort = "medium";
         };
         pi = {
           model = "scoped/senior";

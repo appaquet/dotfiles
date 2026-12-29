@@ -21,7 +21,10 @@
           model = "haiku";
           effort = "medium";
         };
-        opencode = "openai/gpt-5.6-luna";
+        opencode = {
+          model = "opencode-go/deepseek-v4.1-flash";
+          effort = "high";
+        };
         pi = "scoped/junior";
       };
 

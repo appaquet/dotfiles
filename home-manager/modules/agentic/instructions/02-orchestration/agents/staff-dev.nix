@@ -21,7 +21,10 @@
           model = "opus";
           effort = "high";
         };
-        opencode = "openai/gpt-5.6-sol";
+        opencode = {
+          model = "openai/gpt-6.3-astra";
+          effort = "high";
+        };
         pi = "scoped/staff";
       };
 
