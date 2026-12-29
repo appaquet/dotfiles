@@ -189,22 +189,6 @@
           "label": "Letter"
         }
       ]
-    },
-    "helpers": {
-      "kind": "choice",
-      "label": "Helpers",
-      "description": "How an agent's helpers start in the agents list. Your own folds are kept.",
-      "default": "show",
-      "choices": [
-        {
-          "value": "show",
-          "label": "Show"
-        },
-        {
-          "value": "folded",
-          "label": "Folded"
-        }
-      ]
     }
   },
   "preview": "mods/sheet-tabs/preview.svg",
@@ -237,7 +221,7 @@
           },
           "window_drag": true,
           "content": {
-            "mod": "sheet-side",
+            "mod": "sidebar",
             "props": {
               "part": "top"
             }
@@ -272,7 +256,7 @@
               },
               "min": 90,
               "content": {
-                "mod": "sheet-side",
+                "mod": "sidebar",
                 "props": {
                   "part": "agents"
                 }
@@ -287,7 +271,7 @@
             "px": 32
           },
           "content": {
-            "mod": "sheet-side",
+            "mod": "sidebar",
             "props": {
               "part": "foot"
             }
