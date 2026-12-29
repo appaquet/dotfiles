@@ -28,10 +28,11 @@
            * ${scope.agents."architecture-reviewer".reference}
            * ${scope.agents."requirements-reviewer".reference}
 
-           Give each reviewer AP's focus, if any, and the workspace. Keep their judgment independent: share scope and access instructions, not suspected issues or other reviewers' conclusions
+           Give each reviewer AP's focus, if any, and the workspace. Include the original request when available, especially without project docs. Keep their judgment independent: share scope and access instructions, not suspected issues or other reviewers' conclusions
 
         2. Own coverage for all four reviews before merging findings
-           * Check what each reviewer actually examined against AP's focus or the current work. Ask for missing detail. Silence, errors and partial or wrong-scope reviews are not clean results, even if the report says `None`
+           * Check what each reviewer actually examined against AP's focus or the current work. A file list alone does not establish coverage. Look for the workflows, dependencies and failure scenarios traced from each role's perspective
+           * Identify consequential assumptions or interactions left unchecked across the reports. Ask the most relevant reviewer to investigate each gap without suggesting a conclusion. Silence, errors and partial or wrong-scope reviews are not clean results, even if the report says `None`
            * If coverage looks wrong (e.g. only `proj` appeared), verify the workspace, comparison and eligible paths using ${
              scope.skills."version-control".reference
            }. Accept an empty scope only after confirming it

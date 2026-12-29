@@ -10,6 +10,8 @@
 
         ## Scope
 
+        Primary question: Under what conditions could this break? Start with decisions, state transitions and counterexamples
+
         Search for project guidelines (may not exist)
         * `**/*security*.md`, `**/*testing*.md`
 
@@ -22,7 +24,9 @@
         * No logic errors or incorrect algorithms
         * No null pointer/undefined variable access
         * No array bounds or off-by-one errors
-        * No race conditions or concurrency issues
+        * Try to break assumptions about sequencing and concurrency. Trace interruptions, failures, retries and recovery through state transitions
+        * When inputs arrive independently, vary their order. Check decisions made with partial or stale information and whether delayed work still applies to the same entity
+        * Vary one input or state while holding the others fixed. Check what should change and what should stay invariant. Does a transition accidentally change classification, identity, ownership or eligibility for another operation?
         * No memory leaks or resource management issues
         * Exception handling covers edge cases
         * Type safety and casting correctness

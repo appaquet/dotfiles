@@ -10,6 +10,8 @@
 
         ## Scope
 
+        Primary question: Which assumptions and dependencies does the change affect? Start with shared representations and their consumers
+
         Search for project guidelines / design (may not exist)
         * `**/architecture.md`
 
@@ -23,14 +25,15 @@
         * Separation of concerns and modularity
         * Dependency management and coupling
         * Interface design and abstraction levels
-        * Data flow and state management
+        * Trace each decision back to its source of truth. What information do filtering, grouping, conversion or aggregation discard that a later consumer still needs? Check whether absence from a derived view is mistaken for absence from the underlying data
+        * Check who owns each piece of state, how long it remains valid and how independently updated views become consistent
         * Scalability and maintainability considerations
         * Security architecture compliance
         * Integration patterns and API design
         * Code organization and file structure consistency
         * File size and cohesion (files exceeding ~500 lines likely need splitting)
         * Naming conventions align with domain concepts
-        * Potential for code reuse and modularity improvements
+        * Prioritize concrete consequences of coupling or duplication over opportunities to add abstractions
         * Consistency with established decisions
         * Future extensibility considerations
         * Documentation of architectural trade-offs
