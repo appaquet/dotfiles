@@ -25,7 +25,7 @@
         } before using `hc`.
         * If `hc` is missing, its core is unreachable, or the user declines it, do not start the server another way: report the blocker and leave the artifact unserved.
         * `show-me-serve` serves the root on all interfaces with no authentication. It opens an anonymous cloudflared quick tunnel only when `--public` is passed, and that tunnel's random `trycloudflare.com` hostname is then the only access control.
-        * Do not open a browser.
+        * Use headless Chrome for validation. Never open a visible browser unless the user explicitly requests it.
 
         ## Route the request
 
@@ -46,7 +46,9 @@
 
         Use this section only for artifact requests and visual decisions.
 
-        * Ensure ${scope.skills."frontend".reference} loaded before creating or editing any HTML artifact.
+        * Load ${
+          scope.skills."frontend".reference
+        } before creating or editing HTML. For artifacts other than UI mocks, use the validation rules below instead of the frontend browser workflow.
         * For a deck, read `slides.md` before authoring and follow it for both new decks and revisions.
         * For follow-up changes to the same visual, update its existing HTML file in place and keep its filename instead of creating versioned copies. Create a new file only for a distinct artifact or an explicitly requested separate version or filename.
         * Use the user's filename when supplied. Otherwise choose a concise descriptive kebab-case `.html` filename.
@@ -127,9 +129,8 @@
 
         ## Validate the served artifact
 
-        * Only validate when the user explicitly requests it (for example `validate in a browser` or `check the rendering`) and a browser tool is available: check for console errors and failed requests, then check for horizontal page overflow.
-        * Also emulate a ~375px mobile viewport and re-check for clipping or unexpected scroll.
-        * Browser validation runs headless; it does not open a browser on the user's machine.
+        * For UI mocks, run the frontend browser workflow before presenting each revision. Exercise the affected flows and carry earlier decisions through all samples, previews and replays. Make clear which version represents the selected design.
+        * For other artifacts, validate only on explicit request and when a browser tool is available. Check console errors, failed requests and horizontal overflow. Recheck clipping and unexpected scroll at ~375px.
 
         ## Return the URLs
 

@@ -19,17 +19,20 @@
           1. Ensure ${
             scope.skills."project-docs".reference
           } loaded before reading or updating project or phase documents.
-             * When resuming, reconcile the latest instructions, documents, workspace and check results. Continue from verified progress, preserving task timing. If step 4 is already complete, verify and reuse that change rather than creating another.
+             * When resuming, verify progress against the workspace and check results. Preserve task timing. If step 4 is already complete, verify and reuse that change rather than creating another.
 
-          2. Verify 10/10 understanding, if not already done
-             * Skip if we just planned and understanding is already in context
-             * Read ALL requirements in project doc
+          2. Establish the requested outcome
+             * Read all project requirements and the relevant phase plans. Check them against AP's latest request, decisions and feedback, even if you just planned the work.
+             * For UI work, establish the visual target using ${
+               scope.skills."frontend".reference
+             }. Verify 10/10 understanding.
              * Identify what can proceed now. Resolve ambiguities, conflicts and overlaps as needed per ${
                scope.blocks."clarification-procedure".reference
              }.
 
-          3. Load tasks from project/phase docs
-             * Select and track the tasks I requested, breaking them down as needed
+          3. Update the plan before implementing or delegating
+             * Work back from the requested outcome. Revise the affected requirements, phase boundaries, tasks and acceptance criteria so the plan delivers it within the authorized scope. For an intermediate delivery, state what it covers and what remains.
+             * Save the changes in the project and phase documents before starting execution. Then select and track tasks from the updated plan.
              * Add validation checks using ${scope.blocks.testing-principles.reference}, grouping related checks. Verification is not a reviewer pass.
              * If user validation needed, task description should be clear about waiting for user input
              * Decide what to delegate using the current mode in ${scope.blocks.sub-agents-workflows.reference}. For delegated tasks, use the agent named in the plan.
@@ -70,7 +73,9 @@
           }
              * Check in-repo docs sit in the owner change from step 4; fix if easy
 
-          9. Debrief me, following ${scope.blocks."user-briefing".reference}
+          9. Debrief me on what you delivered and what remains, following ${
+            scope.blocks."user-briefing".reference
+          }.
         '';
       };
     files = { };

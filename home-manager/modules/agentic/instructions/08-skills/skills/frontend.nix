@@ -16,20 +16,23 @@
           * Define frontend acceptance criteria as observable behavior, not explanatory copy proving compliance. Satisfy a constraint against implying something by removing the implication, never by adding text that denies it.
 
           ## Workflow
-          ### 1. Capture reference (before changing)
-          * Open the affected view. Start the dev server if not running, use the project URL
-          * Screenshot the affected area: this is the baseline the result must match
-          * Extract ground truth of the region being touched via in-page JS: computed padding, margin, gap, font-size, line-height, colors
+          ### 1. Establish the visual target when a design is provided
+          * Treat a design AP selects or supplies as the target for the requested scope unless AP offers it as inspiration only. Resolve conflicting versions against AP's latest decisions. Record the exact artifact, variant and relevant states with the acceptance criteria.
+          * Inspect the rendered target before implementation. Exercise interactive mocks, including transitions between states. When delegating, pass the exact target and request paired screenshots for review.
 
-          ### 2. Change
+          ### 2. Capture the baseline and make the change
+          * For an existing view, open the project URL (start the dev server if needed) and screenshot the affected area. Use this baseline to measure improvements and catch regressions. Match it only where the UI should stay the same.
+          * Inspect computed padding, margin, gap, font size, line height and colors via in-page JS.
           * Follow the existing design system: tokens, CSS variables, component patterns, spacing scale. No ad-hoc values where the design already has a scale
 
           ### 3. Validate (MUST, loop until match)
           After every change, and again before declaring done:
           1. Re-navigate the page and wait until settled. Never act on stale DOM or refs
           2. Structural: page snapshot (correct structure), console messages (no new errors or warnings), network requests (no failed loads)
-          3. Visual: screenshot, compare against the captured reference, list the specific discrepancies: spacing, alignment, color, typography, overflow, clipping. Never "looks fine", but perfect.
-          4. Fix and repeat from step 1
+          3. Visual: screenshot the result. Compare unchanged areas to the baseline. When a design is provided, compare the result side by side with the rendered target. Match content widths and interaction states, use comparable data and exercise the same transitions in interactive views.
+          4. List discrepancies in hierarchy, spacing, alignment, typography, color, controls, focus treatment, overflow and clipping. Fix unintended differences and repeat from step 1.
+
+          Before accepting delegated UI work, the lead inspects the paired screenshots. Tests, measurements and before/after screenshots alone cannot establish a design match.
 
           ### 4. Quality floor (at completion)
           * Responsive: resize the viewport to mobile (~375px), tablet (~768px), desktop. Screenshot and check each
@@ -40,7 +43,6 @@
 
           ## Pitfalls
           * Screenshot elements for detail, full page for layout context
-          * Compare against the captured reference, not memory of it, in the same app state (logged in, data loaded)
           * Element-scoped and section-scoped selectors can cancel each other on padding/margin between sections (`.cta` vs `.section`): check specificity before assuming a rule applies
           * Generated-UI tells to check against when the design is free on an axis: uniform border-radius and soft shadow on every card, ALL-CAPS eyebrow labels above headings, `→` appended to link or button text, numbered 01/02/03 markers on non-sequential content, scattered fade-and-slide-up section entrances, cream+terracotta or near-black+acid-green palettes by default
           * Motion: one orchestrated moment beats scattered effects; motion should answer a user action
