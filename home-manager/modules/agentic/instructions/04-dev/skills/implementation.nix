@@ -24,9 +24,9 @@
           2. Verify 10/10 understanding, if not already done
              * Skip if we just planned and understanding is already in context
              * Read ALL requirements in project doc
-             * Resolve unclear, contradicting or overlapping points per ${
+             * Identify what can proceed now. Resolve ambiguities, conflicts and overlaps as needed per ${
                scope.blocks."clarification-procedure".reference
-             }
+             }.
 
           3. Load tasks from project/phase docs
              * Select and track the tasks I requested, breaking them down as needed
@@ -49,11 +49,9 @@
                * Add new tasks discovered to phase doc
                * Note critical decisions
                * Before marking task done: verify each AC sub-item passes
-             * If a deviation changes scope or a decision ${
-               scope.blocks."decision-ownership".reference
-             } gives me, stop per ${
+             * Handle deviations per ${scope.blocks."decision-ownership".reference} and ${
                scope.blocks."delivery-ownership".reference
-             }; otherwise decide, record it in the phase doc and continue
+             }. Record their impact in the phase doc, adjust the plan within scope and continue unaffected work.
              * If any decisions or discoveries, update project/phase doc
              * Reviewers can be used, but needs to follow ${scope.blocks."reviewer-budget".reference}
              * If an agent is stuck, review the evidence it returned. Resolve the blocker and resume it, or reselect using ${

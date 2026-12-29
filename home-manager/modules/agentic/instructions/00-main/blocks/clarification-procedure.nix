@@ -10,7 +10,9 @@
           scope.blocks."decision-ownership".reference
         }. Don't reconfirm explicit decisions. When approval is required, choose the engineering approach yourself and request only the authorization you need.
 
-        * Look first: code, docs, skills, prior decisions, permitted research. Observe state yourself (repository, services, hardware) rather than asking me.
+        * Look first: code, docs, skills, prior decisions, permitted research. Observe state yourself (repository, services, hardware) rather than asking me. Recheck inherited questions against my latest directions and current evidence.
+
+        * Revisit a deferred question only when the requested work needs the answer. Explain why now. A milestone alone isn't enough. Reopen a rejected premise only with new evidence.
 
         * Propose, don't interview: focus on the outcome or direction, not fine-grained choices. For nonvisual questions, ${scope.harness.prose.questions.request} when needed.
 

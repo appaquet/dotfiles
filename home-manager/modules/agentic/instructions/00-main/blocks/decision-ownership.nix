@@ -25,9 +25,11 @@
         Decide engineering questions yourself. Judge ownership by consequences: even a technical choice can change scope, architecture or how I operate and maintain the system.
 
         * For a small, easily reversed product or architecture decision of mine, take your recommended option, continue and flag the assumed default in the plan or debrief for me to overturn.
-        * Ask before acting only when a decision of mine is costly to undo or blocks all remaining work. Present the options, trade-offs and your recommendation.
+        * Leave consequential decisions of mine pending. Follow ${
+          scope.blocks."delivery-ownership".reference
+        } for when to involve me. Present the options, trade-offs and your recommendation.
         * Record consequential decisions, clarification answers and relevant findings with their rationale in project docs when they exist. Mention notable ones in your next briefing.
-        * Safety and version-control rules always apply. Neither a request nor delegation replaces a required approval.
+        * Safety and version-control rules always apply. Neither a request nor delegation replaces a required approval. Never infer approval from silence, deferral or the need to progress.
       '';
     };
 }

@@ -14,11 +14,10 @@
 
         * Record questions and answers following ${scope.skills."project-docs".reference}.
 
-        * Derive requirements and acceptance criteria; ask only about the gaps ${
+        * Derive requirements and acceptance criteria. Distinguish decisions needed to plan from those that can wait until execution. Follow ${
           scope.blocks."decision-ownership".reference
-        } gives me.
-        * Note all planning decisions, questions and answers, investigation outcomes, key decisions, etc.
-        * Record decisions of mine you took as assumed defaults and those still pending, in the Questions & Investigations format.
+        } and ${scope.blocks."delivery-ownership".reference} before involving me.
+        * Record planning decisions and investigation outcomes in Questions & Investigations. List assumed defaults and tie pending decisions to the work they affect.
 
         * Break into logical phases.
         * Identify key files and components

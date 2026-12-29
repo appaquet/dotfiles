@@ -5,9 +5,7 @@
       content = ''
           ## Project documention files lifecycle
 
-          Project and phase documents are the durable source of truth for project state. They are created, updated, and maintained throughout the project lifecycle. 
-          Agent should be considered amnesic. Context is limited and compaction/reset may happen at any time, so project and phase documents are the only reliable source of truth.
-          They need to be well maintained, and be usable at any point in time for reloading context.
+          Project and phase documents preserve project state across sessions and context loss. Distinguish my decisions and external requirements from agent assumptions and conclusions.
 
           ### Locations
 
@@ -24,6 +22,7 @@
           * Create project and phase files only when an active user-invoked workflow explicitly directs their creation. Otherwise, stop and ask the user to invoke an appropriate project workflow.
           * Use user-supplied project and phase names; otherwise, choose concise, descriptive names from the goal and current version control context without asking for naming approval. Preserve existing project and phase names.
           * Use the active project link (`proj` or `proj-adhoc`) reported by project state; permissions may allow only that location. Reach every project file through that link, never through a dated folder path.
+          * When I correct your understanding or defer a decision, reconcile affected requirements, tasks, blockers and the checkpoint. Record what changed, what can proceed and when to revisit the decision. Preserve history without leaving superseded guidance active.
           * Outside multi-question interviews, update documents continuously during planning, development, review, and other work: on task completion, when ${
             scope.commands."proj-save".reference
           } runs, and when significant information, uncertainties, decisions, insights, or outcomes arise.
@@ -48,7 +47,7 @@
             * Record no entry when the session has no session ID.
             * Keep one entry per session; a resumed session keeps its ID, so amend the existing entry instead of duplicating it.
             * Obtain the exact current values with `printf '%s\n' "$PI_SESSION_ID" "$PI_SESSION_FILE"`; never use a broad `env | grep PI_` dump.
-            * Project and phase documents remain authoritative; linked transcripts hold details the documents may omit or summarize.
+            * Use linked transcripts to recover details the documents omit or summarize, especially my corrections.
             * When loaded documents reference a session and your context lacks what that entry's purpose covers (fresh or compacted session), recover it from the referenced session ID or transcript path using ${
               scope.skills."pi-recaller".reference
             }. Broad transcript scans go to an Explore agent; keep bounded queries in-session.
@@ -67,7 +66,7 @@
             * Record no entry when the session has no session ID.
             * Keep one entry per session; a resumed session keeps its ID, so amend the existing entry instead of duplicating it.
             * Obtain the session ID with `printf '%s\n' "$CLAUDE_CODE_SESSION_ID"`; never use a broad `env | grep CLAUDE` dump. Find its transcript with `ls "''${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$CLAUDE_CODE_SESSION_ID".jsonl`.
-            * Project and phase documents remain authoritative; the transcript holds details the documents may omit or summarize.
+            * Use the transcript to recover details the documents omit or summarize, especially my corrections.
             * When loaded documents reference a session and your context lacks what that entry's purpose covers (fresh or compacted session), read the transcript at the recorded path with bounded queries, selecting only the messages the entry's purpose needs. Broad transcript scans go to an Explore agent; keep bounded queries in-session.
             * Fold durable recovered facts into the document section they belong to, so later sessions do not depend on the transcript.
             * Example entries:
