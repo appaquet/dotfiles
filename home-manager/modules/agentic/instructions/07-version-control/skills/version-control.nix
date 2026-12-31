@@ -111,6 +111,7 @@
           * Resolve a conflicted revision: in a child created by `jj new <change_id>`, resolve the markers, inspect with `jj diff`, then `jj squash -u`; never `jj edit` the conflicted revision
           * Rollback and consolidate: create rollback points before implementation, refactoring, or review fixes; at completion, consolidate only `unreviewed:` changes created in this session (in-flight legacy `private: agent:` changes may still appear; consolidate them the same way; normally one change for ad-hoc work or one per phase). Project documents kept in this repository should travel with the work change they document
           * Docs recipe (project documents in this repository): move the document paths from `@` into the full change ID of the work change they document with `jj squash --from @ --into <change_id> <doc paths...>`. Path-limited, so unrelated working changes stay in `@`. Nothing to do when `@` already is that change. This is a non-parent squash: apply the destructive-target inspection under Safety first, and skip it (mention that) when the target is immutable or not an agent change of this session
+          * Project tug: `jj-proj-tug` (AP's `jjt`) moves `private: proj - …` above the work, directly below an empty `@`, then runs `jj tug` to move the nearest bookmarks to the last non-private change. Use `jj-proj-tug --project-only` to leave bookmarks alone. Before either, verify the stack is linear and unshared, inspect the project change as for `jj rebase -r` and check which bookmarks would move.
 
           ## Semantic commit messages
 
@@ -121,7 +122,8 @@
           * Keep the description imperative and near 10 words
           * `unreviewed: ` marks work pending review (`unreviewed()`, via `agent()`). With AP's explicit approval, push it only to a feature branch with no PR or a draft PR. While a PR contains any `unreviewed:` change, it must stay in draft and must not be merged
           * Remove `unreviewed: ` only with `jj-promote` and only when AP explicitly requests promotion. Permission to push does not authorize promotion or vice versa
-          * Use `private: <type>(<area>): <short imperative>` for temporary changes to fold away before promotion. `jj-promote` skips these temporary changes. Never push `private:` changes, even as ancestors
+          * Use `private: <type>(<area>): <short imperative>` for temporary changes to fold away before promotion. `jj-promote` skips these temporary changes. Verify outgoing changes. Never push `private:` changes, even as ancestors. If the project link is in the way, tug it. Never duplicate changes just to push them
+
 
           ## AP helpers
 
@@ -150,7 +152,7 @@
 
           Follow the `## Semantic commit messages` convention for every description. Never let a message editor open: pass `-m` when assigning a description, or `-u` when squashing while keeping the destination message. Undescribed scratch children such as conflict-resolution changes may use `jj new <rev>`.
 
-          Never use `git stash`; use a new Jujutsu change. Never squash, abandon, reorder, or restore changes owned by the user or another agent.
+          Never use `git stash`; use a new Jujutsu change. Never squash, abandon, reorder, or restore changes owned by the user or another agent. The project tug may reposition this workspace's verified private project link.
 
           Before `jj abandon`, whole-change `jj restore`, `jj squash --into <non-parent>`, or `jj rebase -r`, inspect the exact full change ID with both `jj log -r <change_id> -T 'empty ++ "\n"'` and `jj diff --stat -r <change_id>`. Continue only when the observed content and target match the intended operation.
 
