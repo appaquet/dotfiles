@@ -1,0 +1,31 @@
+# llm-agents flake bump lane: agent tooling packages bumped daily in their own PR so nixpkgs can merge
+# without waiting on agent or Herdr follow-ups
+name: "Flake llm-agents bumper"
+
+on:
+  schedule:
+    - cron: "25 4 * * *" # 4:25AM EST, staggered after the unstable lane at 3:25AM
+      timezone: "America/Toronto"
+  workflow_dispatch: # allow manual triggering
+    inputs:
+      bump_inputs:
+        description: "Space-separated flake inputs to bump this run (defaults to the llm-agents lane list)"
+        required: false
+        type: string
+
+concurrency:
+  group: flake-bump-llm-agents
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    uses: $/.github/workflows/flake-bump.yaml
+    with:
+      name: llm-agents
+      # Schedule runs have no dispatch inputs, so the || falls back to the lane default.
+      bump_inputs: ${{ inputs.bump_inputs || 'llm-agents' }}
+      build_home: true
+      build_nixos: false
+      build_darwin: false
+    secrets:
+      GH_PAT: ${{ secrets.GH_PAT }}

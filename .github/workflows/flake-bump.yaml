@@ -56,6 +56,8 @@ jobs:
         env:
           BUMP_INPUTS: ${{ inputs.bump_inputs }}
         run: |
+          cp flake.lock base-lock
+          git rev-parse HEAD > base-commit
           python3 .github/scripts/flake-lock-guard.py --update "$BUMP_INPUTS" > lock-changes
 
       - uses: actions/upload-artifact@v7.0.2
@@ -63,6 +65,8 @@ jobs:
           name: guarded-lock
           path: |
             flake.lock
+            base-lock
+            base-commit
             lock-changes
           if-no-files-found: error
 
@@ -445,24 +449,38 @@ jobs:
         with:
           path: diffs
 
+      - uses: $/.github/actions/nix-setup
+        with:
+          github-token: ${{ secrets.GH_PAT }}
+
       - name: Create PR
         id: create-pr
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
           LANE: ${{ inputs.name }}
+          BUMP_INPUTS: ${{ inputs.bump_inputs }}
         run: |
           set -euo pipefail
           branch="update-flake-$LANE"
 
-          # Never overwrite a newer lock or Caddy pin with the result of an older run.
+          # Re-apply the bump on latest master so a lane merging while this run built cannot strand the
+          # PR; an unchanged master keeps the candidate lock this run verified.
           git fetch origin master
-          git diff --exit-code HEAD origin/master -- flake.lock flake.nix 'nixos/*/caddy.nix'
           git checkout --no-track -b "$branch" origin/master
-          cp diffs/guarded-lock/flake.lock flake.lock
+          if cmp -s flake.lock diffs/guarded-lock/base-lock; then
+            cp diffs/guarded-lock/flake.lock flake.lock
+            cp diffs/guarded-lock/lock-changes lock-changes
+          else
+            python3 .github/scripts/flake-lock-guard.py --update "$BUMP_INPUTS" > lock-changes
+          fi
+
           for file in diffs/*-caddy/caddy.nix; do
             [[ -f "$file" ]] || continue
             host="$(basename -- "$(dirname "$file")" -caddy)"
-            cp "$file" "nixos/$host/caddy.nix"
+            # Skip a Caddy pin computed on a base whose file master already moved past.
+            if git diff --quiet "$(cat diffs/guarded-lock/base-commit)" origin/master -- "nixos/$host/caddy.nix"; then
+              cp "$file" "nixos/$host/caddy.nix"
+            fi
           done
 
           git add flake.lock 'nixos/*/caddy.nix'
@@ -483,7 +501,7 @@ jobs:
             fi
             echo 'Flake lock changes:'
             echo '```'
-            cat diffs/guarded-lock/lock-changes
+            cat lock-changes
             echo '```'
             if [[ -s caddy-diff ]]; then
               echo

@@ -36,6 +36,8 @@ the `gh actions-lock` extension; never edit it by hand:
 (rhysd/actionlint#711).
 
 Flake inputs are not action pins: the flake-bump workflows own `flake.lock` — `flake-bump-unstable.yaml`
-("Flake unstable bumper", unstable) bumps `nixpkgs` + `llm-agents`, and `flake-bump-stable.yaml`
-("Flake stable bumper", every 3 days) bumps the remaining root inputs; both drive the shared
-`flake-bump.yaml` pipeline.
+("Flake unstable bumper", daily) bumps `nixpkgs`, `flake-bump-llm-agents.yaml` ("Flake llm-agents
+bumper", daily, staggered after unstable) bumps `llm-agents` in its own PR so agent tooling changes
+merge apart from nixpkgs, and `flake-bump-stable.yaml` ("Flake stable bumper", every 3 days) bumps the
+remaining root inputs; all drive the shared `flake-bump.yaml` pipeline, which re-applies a lane's bump
+on latest master when another lane merged during the run.

@@ -1,4 +1,4 @@
-# Unstable flake bump lane: the fast-moving inputs (nixpkgs, llm-agents)
+# Unstable flake bump lane: the fast-moving nixpkgs input, merged independently of llm-agents
 name: "Flake unstable bumper"
 
 on:
@@ -22,7 +22,7 @@ jobs:
     with:
       name: unstable
       # Schedule runs have no dispatch inputs, so the || falls back to the lane default.
-      bump_inputs: ${{ inputs.bump_inputs || 'nixpkgs llm-agents' }}
+      bump_inputs: ${{ inputs.bump_inputs || 'nixpkgs' }}
       build_home: true
       build_nixos: false
       build_darwin: false
