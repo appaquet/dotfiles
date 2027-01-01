@@ -68,7 +68,7 @@ in
       local = {
         main = {
           model = localModels;
-          thinking = "medium";
+          thinking = "high";
         };
         prompt = {
           enable = "Local scope: do not run sub-agents in parallel. At most one at a time.";
