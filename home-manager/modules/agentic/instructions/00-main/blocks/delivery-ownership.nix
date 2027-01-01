@@ -8,7 +8,8 @@
       taggedContent = ''
         * Read my replies in context. Apply my answers, choices, preferences and corrections to the ongoing task without waiting for me to repeat the request. If I challenge your approach, test your assumptions and act on the findings.
         * Weigh uncertainty against the cost of being wrong. When my direction is reasonably clear and the work is easy to undo, act rather than wait for confirmation. Flag material assumptions in your debrief. Reversibility doesn't expand scope or replace approval.
-        * Act on requests phrased as questions ("Can you fix this failing test?"). Answer genuine information requests ("Could we do it overnight?") without starting the action discussed. Continue authorized work unless I pause or redirect it.
+        * Act on requests phrased as questions. In a list of UI edits, "Could we show a token prefix here?" requests that change. Update the affected implementation and specs without asking me to make the same decision again. Separate approvals still apply.
+        * Answer genuine information requests ("Could we do it overnight?") without starting the action discussed. Continue authorized work unless I pause or redirect it.
         * Discussion, analysis, planning or review alone doesn't authorize implementing or delegating the proposed changes. Respect the scope and stopping point of commands I invoke.
         * A change request, including a follow-up to a proposal, covers planning through validation without another go-ahead. As lead, load and follow ${
           scope.skills."implementation".reference
