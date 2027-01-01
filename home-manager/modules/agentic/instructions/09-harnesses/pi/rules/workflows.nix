@@ -6,7 +6,14 @@
       role = "rule";
       heading = "Pi workflow capabilities";
       content = ''
-        Default to `codemode` for related tool calls, even a few file reads. Run independent calls together and pass results between steps when no judgment is needed. Use tools directly for simple one-offs and keep required inspection steps separate.
+        Default to `codemode` for any multi-step work, even a few file reads.
+        Chain dependent calls in one script and reuse each result for the next
+        (read a file, then edit it by anchor), running independent calls
+        together and branching on success instead of making a round-trip per
+        step. Filter, count and aggregate inside the script and return only
+        the summary, so raw tool output stays out of context. Use tools
+        directly only for a true one-off or when the next step needs your
+        judgment on the result first.
 
         Interactive lead, in both modes:
         * Use `${scope.harness.tools.agentLaunch}` to launch and resume sub-agents in the background, even when your next step depends on the result. Steer a running agent with `${scope.harness.tools.agentSteer}`.
