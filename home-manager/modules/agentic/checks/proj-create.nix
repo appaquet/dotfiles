@@ -94,10 +94,9 @@ pkgs.runCommand "agentic-proj-create-check"
     # nothing is created
     ambiguous="$TMPDIR/ambiguous"
     init_repo "$ambiguous"
-    year=$(date +%Y)
-    first=01
-    second=02
-    mkdir -p "$ambiguous/docs/features/$year/$first/$first-twice" "$ambiguous/docs/features/$year/$second/$second-twice"
+    # Neither fixture may occupy the path we check for accidental creation today.
+    previous_year=$(( ''${today%%/*} - 1 ))
+    mkdir -p "$ambiguous/docs/features/$previous_year/01/01-twice" "$ambiguous/docs/features/$previous_year/02/02-twice"
     assert_refusal "$ambiguous" "so the name is ambiguous" twice
     test ! -e "$ambiguous/proj"
     test ! -e "$ambiguous/docs/features/$today-twice"
