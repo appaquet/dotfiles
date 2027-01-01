@@ -135,7 +135,19 @@
           * Unreviewed stack against its base: `jj-diff-unreviewed --git` (`--stat` for files); with no pending work it prints a notice and exits
           * Base of the unreviewed stack: `jj-unreviewed-base` (last reviewed ancestor of the current line; `trunk()` when the whole line is agent work; empty output when there is no pending agent work) — feeds `jj-diff-unreviewed` and the nvim `<leader>gdu` diffview review
 
-          For `gh`, use `$(jj-current-branch)` because git is detached. To wait on a pull request, use `gh event listen` and read its `--help` first; `gh pr checks --watch` ends when checks finish, never on merge.
+          For `gh`, use `$(jj-current-branch)` because git is detached.
+
+          ## Follow through on pull requests
+
+          * After opening a PR or pushing to a branch with an open PR, including a draft, start or resume a background watch on that PR's URL. Continue other work. Keep watching through green CI until merge, closure or session end.
+          * Use bounded background waits that notify you. Read `gh event listen --help` and listen for check suite completion, head changes and PR state changes. If subscriptions aren't available or authorized, use bounded read-only polling instead.
+          * Events can be missed. Check live PR state and all checks on the current head when attaching or reconnecting and after each event or timeout. Renew the watch while the PR is open. Report any interruption you can't recover from.
+          * Diagnose failures promptly. Fix and verify in scope per ${
+            scope.blocks."delivery-ownership".reference
+          }. Monitoring grants no additional permission to push, promote or merge.
+          * Record CI outcomes, merges and closures per ${
+            scope.blocks."project-doc-updates".reference
+          }. On merge, reconcile the checkpoint and remaining work with what actually landed.
 
           ## Conflicts
 
