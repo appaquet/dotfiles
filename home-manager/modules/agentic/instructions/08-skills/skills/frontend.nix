@@ -29,7 +29,7 @@
           After every change, and again before declaring done:
           1. Re-navigate the page and wait until settled. Never act on stale DOM or refs
           2. Structural: page snapshot (correct structure), console messages (no new errors or warnings), network requests (no failed loads)
-          3. Visual: screenshot the result. Compare unchanged areas to the baseline. When a design is provided, compare the result side by side with the rendered target. Match content widths and interaction states, use comparable data and exercise the same transitions in interactive views.
+          3. Visual: always capture screenshots of the rendered result, even for a one-line fix. Compare unchanged areas to the baseline. When a design is provided, compare the result side by side with the rendered target. Match content widths and interaction states, use comparable data and exercise the same transitions in interactive views.
           4. List discrepancies in hierarchy, spacing, alignment, typography, color, controls, focus treatment, overflow and clipping. Fix unintended differences and repeat from step 1.
 
           Before accepting delegated UI work, the lead inspects the paired screenshots. Tests, measurements and before/after screenshots alone cannot establish a design match.
@@ -40,6 +40,11 @@
           * No text overflow or clipping, no unexpected horizontal scroll
           * Reduced motion: `prefers-reduced-motion` disables or reduces animations when set
           * Copy: review added or changed text in the rendered view against the UI-copy guidance; each string must give the operator a needed fact or action.
+
+          ### 5. Show the finished work
+          Save representative final screenshots without sensitive data. In the debrief, prefer using ${
+            scope.skills."show-me".reference
+          } to serve them and link directly to the images on the internal server. If serving them isn't possible or safe, give me the local file paths instead.
 
           ## Pitfalls
           * Screenshot elements for detail, full page for layout context

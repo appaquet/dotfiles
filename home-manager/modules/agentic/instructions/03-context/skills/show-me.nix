@@ -18,7 +18,7 @@
 
         * Use this skill for visual decisions covered by ${
           scope.blocks."clarification-procedure".reference
-        }, explicit visual requests, direct skill invocation, server requests, or show-me review handback.
+        }, explicit visual requests, frontend screenshot handoffs, direct skill invocation, server requests, or show-me review handback.
         * Do not include unrequested secrets or sensitive repository content.
         * Run `show-me-serve` in a herdr-core terminal through `hc`, never as a harness background job, shell `&`, or another unmanaged process. Load ${
           scope.skills."herdr-core".reference
