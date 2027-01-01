@@ -391,6 +391,7 @@ async function createHarness(
     requestAuth?: Record<string, RequestAuth | (() => Promise<RequestAuth>)>;
     sessionEntries?: SessionEntry[];
     deferSessionStart?: boolean;
+    defaultScope?: string;
     parentSession?: string;
     mode?: TestContext["mode"];
     factory?: Harness["factory"];
@@ -401,7 +402,12 @@ async function createHarness(
 ): Promise<Harness> {
   writeFileSync(
     join(testDir, "settings.json"),
-    JSON.stringify({ scopeProvider: config }),
+    JSON.stringify({
+      scopeProvider: config,
+      ...(options.defaultScope === undefined
+        ? {}
+        : { defaultScope: options.defaultScope }),
+    }),
   );
 
   // A harness with its own registry stands for a separate Pi process, which
@@ -683,16 +689,6 @@ const presets: ScopeConfig = {
   },
   local: {
     main: { model: "next/next-main" },
-    remap: {},
-  },
-};
-
-// `presets` plus the implicit fallback preset, so tests that launch without
-// PI_SCOPE resolve the same default production sessions do.
-const defaultPresets: ScopeConfig = {
-  ...presets,
-  go: {
-    main: { model: "golang/go-main" },
     remap: {},
   },
 };
@@ -1019,7 +1015,7 @@ test("a failed shortcut scope selection keeps the existing transaction rollback"
 
 test("a successful scope switch persists its structured preset state", async () => {
   delete process.env.PI_SCOPE;
-  const harness = await createHarness(defaultPresets, {
+  const harness = await createHarness(presets, {
     apiKeys: {
       old: "old-key",
       next: "next-key",
@@ -1088,19 +1084,52 @@ test("persists an explicit launch scope and restores its concrete mappings", asy
   expect(restored.sessionEntries).toEqual(savedEntries);
 });
 
-test("resolves the implicit no-env Go default without persisting it", async () => {
+test("resolves the defaultScope setting without persisting it", async () => {
   delete process.env.PI_SCOPE;
-  const harness = await createHarness(defaultPresets, {
+  const config: ScopeConfig = {
+    ...presets,
+    openrouter: {
+      main: { model: "openrouter/openrouter-main" },
+      remap: {},
+    },
+  };
+  const harness = await createHarness(config, {
+    defaultScope: "openrouter",
     models: [
       target("old", "old-main", "Cloud main model"),
-      target("golang", "go-main", "Go main model"),
+      target("openrouter", "openrouter-main", "OpenRouter main model"),
     ],
   });
 
   expect(harness.registry.find("scoped", "main")?.name).toBe(
-    "Go main model [S]",
+    "OpenRouter main model [S]",
   );
   expect(harness.sessionEntries).toEqual([]);
+});
+
+test("PI_SCOPE overrides the defaultScope setting", async () => {
+  process.env.PI_SCOPE = "codex";
+  const config: ScopeConfig = {
+    codex: {
+      main: { model: "old/old-main" },
+      remap: {},
+    },
+    openrouter: {
+      main: { model: "openrouter/openrouter-main" },
+      remap: {},
+    },
+  };
+  const harness = await createHarness(config, {
+    defaultScope: "openrouter",
+    models: [
+      target("old", "old-main", "Cloud main model"),
+      target("openrouter", "openrouter-main", "OpenRouter main model"),
+    ],
+  });
+
+  expect(harness.registry.find("scoped", "main")?.name).toBe(
+    "Cloud main model [S]",
+  );
 });
 
 test("restores the latest valid persisted preset into concrete main and mid targets", async () => {

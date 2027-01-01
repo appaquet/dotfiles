@@ -27,9 +27,13 @@
  * loaded while it runs share its registry, so they register nothing and use
  * the host's routing; they only apply the host's thinking for their alias.
  *
+ * `settings.json` `defaultScope` names the preset a session launches with when
+ * the session has no persisted preset and PI_SCOPE is unset.
+ *
  * Env:
- *  PI_SCOPE            active preset at launch (default "go"); the built-in
- *                      "none" scope needs no scopeProvider entry
+ *  PI_SCOPE            active preset at launch (overrides settings.defaultScope;
+ *                      falls back to the built-in "none" scope, which needs no
+ *                      scopeProvider entry)
  *  PI_SCOPE_LOG        path to append debug lines
  *  PI_SCOPE_REWRITE=0  kill switch: reject scoped work requests
  */
@@ -179,7 +183,7 @@ export default function scopeProvider(pi: any): void {
   }
 
   const choices: ScopeChoices = {
-    activePreset: process.env.PI_SCOPE ?? "go",
+    activePreset: process.env.PI_SCOPE ?? readDefaultScope() ?? NONE_SCOPE,
     rewriteDisabled: false,
   };
   const host: ScopeHost = { thinking: (alias) => state.entries[alias]?.thinking };
@@ -1212,6 +1216,22 @@ function readScopeConfig(): Record<string, ScopePreset> {
     scopeProvider?: Record<string, ScopePreset>;
   };
   return raw.scopeProvider ?? {};
+}
+
+/** `defaultScope` setting for launches without PI_SCOPE, trimmed, or undefined when unusable. */
+function readDefaultScope(): string | undefined {
+  try {
+    const file = path.join(getAgentDir(), "settings.json");
+    const raw = JSON.parse(fs.readFileSync(file, "utf8")) as {
+      defaultScope?: unknown;
+    };
+    const value = raw.defaultScope;
+    return typeof value === "string" && value.trim() !== ""
+      ? value.trim()
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Trimmed prompt text configured for a preset, or undefined when unusable. */

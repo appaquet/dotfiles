@@ -64,6 +64,8 @@ in
     defaultModel = "main";
     defaultThinkingLevel = "medium";
 
+    defaultScope = "codex";
+
     scopeProvider = {
       local = {
         main = {
@@ -196,6 +198,39 @@ in
           };
           "scoped/reviewer" = {
             model = "anthropic/claude-opus-5-6";
+            thinking = "high";
+          };
+        };
+      };
+
+      openrouter = {
+        main = {
+          model = "openrouter/deepseek/deepseek-v4.1-flash-1214";
+          thinking = "high";
+        };
+        remap = {
+          "scoped/junior" = {
+            model = "openrouter/deepseek/deepseek-v4.1-flash-1214";
+            thinking = "low";
+          };
+          "scoped/mid" = {
+            model = "openrouter/deepseek/deepseek-v4.1-flash-1214";
+            thinking = "high";
+          };
+          "scoped/senior" = {
+            model = "openrouter/deepseek/deepseek-v4.1-flash-1214";
+            thinking = "high";
+          };
+          "scoped/staff" = {
+            model = "openrouter/deepseek/deepseek-v4.1-flash-1214";
+            thinking = "max";
+          };
+          "scoped/principal" = {
+            model = "openrouter/deepseek/deepseek-v4.1-flash-1214";
+            thinking = "max";
+          };
+          "scoped/reviewer" = {
+            model = "openrouter/deepseek/deepseek-v4.1-flash-1214";
             thinking = "high";
           };
         };
